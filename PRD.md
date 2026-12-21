@@ -1,16 +1,16 @@
 # Pickle Court: PRD
 
 ## Goal
-Online court booking for one pickleball venue, with no double-bookings.
+Online court booking for multi-owner pickleball venues (1 venue per owner in MVP), with no double-bookings.
 
 ## Roles
 - Visitor: view availability.
-- Booker (BOOKER): register publicly, book courts, submit payment proof, view and cancel own bookings.
-- Owner (OWNER): courts, rates, hours, settings, all bookings, walk-ins, blocks, payment review, cancel, no-show. Does not make online booker bookings.
-- Admin (ADMIN): everything OWNER can do, plus create, disable, and re-enable OWNER accounts (re-enabling does not restore old sessions). Does not make online booker bookings.
+- Booker (BOOKER): register publicly, browse venues and active courts, book courts, submit payment proof, view and cancel own bookings only. No management access.
+- Owner (OWNER): dashboard (own venue), view and manage only their own venue, courts, per-venue settings, bookings, proofs, walk-ins, blocks, cancel, and no-show. Ownership is always derived from the logged-in user; another owner's record returns 404. Does not make online booker bookings.
+- Admin (ADMIN): view and manage everything across all venues, courts, settings, bookings, proofs, walk-ins, blocks, cancel, and no-show, plus create owner accounts together with their venue, and disable/re-enable OWNER accounts (re-enabling does not restore old sessions). Does not make online booker bookings.
 
 ## MVP Scope
-- Single venue; N courts.
+- Multi-owner venues (1 venue per `OWNER` in MVP): each venue has `owner_id`, `name`, `location`, `payment_instructions`, its own courts, and its own `venue_settings`.
 - Email + password auth with three roles (BOOKER, OWNER, ADMIN). Public registration always creates BOOKER; first OWNER and ADMIN come from an insert-only seed using env values.
 - Availability grid: date x active courts x 1-hour slots.
 - Consecutive hours in one booking (max 4), one court per booking.
@@ -18,20 +18,23 @@ Online court booking for one pickleball venue, with no double-bookings.
 - Manual payment: proof upload + owner/admin approve/reject.
 - Walk-ins, maintenance blocks, no-show marking.
 - Admin management of owner accounts (create, disable, and re-enable).
+- Owner/Admin dashboard: today's bookings, pending payment reviews (oldest first), today's court occupancy, this month's booking value (labeled "Booking value", not revenue), today's schedule, and quick actions.
 
 ## Out of Scope (Phase 2)
 - Online payment gateway and automated refunds
 - Peak/off-peak pricing
 - Atomic reschedule (MVP: cancel, then rebook)
 - Email/SMS notifications
-- Multi-venue, per-court hours, recurring bookings, waitlist, memberships
+- Multiple venues per single owner (MVP: 1 venue per owner)
 - Hours that cross midnight
 
 ## Court Rules
 - Court count is data, never a constant.
 - Seed 3 defaults only when no courts exist.
 - Courts are deactivated (is_active = false), never deleted.
-- Deactivation stops new bookings; existing ones stay and are listed for owner/admin action.
+- Each court belongs to one venue (`courts.venue_id`), and each venue belongs to one owner (`venues.owner_id`, unique in MVP). Court names are unique per venue.
+- `venue_settings` is stored per venue (`venue_settings.venue_id`). Ownership is always derived server-side from the logged-in user; `OWNER` gets `404` on another owner's venue, court, settings, booking, or proof.
+- Existing courts and settings migrate to the seeded owner's venue without data loss via new migrations only.
 
 ## Booking Rules (all configurable)
 | Setting | Default |

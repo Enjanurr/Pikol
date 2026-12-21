@@ -116,13 +116,27 @@ describe('Slice 2 Courts CRUD, Venue Settings & Availability (real PostgreSQL)',
         ),
     );
 
+    await pool.query(
+      'DROP TABLE IF EXISTS public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
+    );
     const slice1Raw = await readFile(
       resolve(__dirname, '../../../db/migrations/0002_slice1_bookings.sql'),
       'utf8',
     );
-    const [upSql, downSql] = slice1Raw.split('-- Down Migration');
-    await pool.query(downSql);
+    const [upSql] = slice1Raw.split('-- Down Migration');
     await pool.query(upSql);
+
+    const slice6Raw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0003_court_owner_scoping.sql'),
+      'utf8',
+    );
+    await pool.query(slice6Raw.split('-- Down Migration')[0]);
+
+    const multiOwnerRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0004_multi_owner_venues.sql'),
+      'utf8',
+    );
+    await pool.query(multiOwnerRaw.split('-- Down Migration')[0]);
 
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     tomorrowDate = addDaysToDateString(
@@ -135,10 +149,10 @@ describe('Slice 2 Courts CRUD, Venue Settings & Availability (real PostgreSQL)',
 
   beforeEach(async () => {
     await pool.query(
-      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
+      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.venues, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
     );
-    await seedVenueAndCourts(pool);
     await seedInitialAccounts(pool, { DATABASE_URL: config.databaseUrl, ...SEED_ENV });
+    await seedVenueAndCourts(pool);
   });
 
   afterAll(async () => {
@@ -195,9 +209,22 @@ describe('Slice 2 Courts CRUD, Venue Settings & Availability (real PostgreSQL)',
       .send({ lead_cutoff_min: 30 })
       .expect(403);
 
-    // OWNER and ADMIN succeed; foreign Origin returns 403
+    // OWNER and ADMIN succeed on reads/courts/own settings; ADMIN requires venue_id on writes; foreign Origin returns 403
     await request(app).get('/api/owner/courts').set('Cookie', owner.cookie).expect(200);
+    await request(app).get('/api/owner/settings').set('Cookie', owner.cookie).expect(200);
     await request(app).get('/api/owner/settings').set('Cookie', admin.cookie).expect(200);
+    await request(app)
+      .patch('/api/owner/settings')
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', owner.cookie)
+      .send({ lead_cutoff_min: 30 })
+      .expect(200);
+    await request(app)
+      .patch('/api/owner/settings')
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', admin.cookie)
+      .send({ lead_cutoff_min: 30 })
+      .expect(422);
     await request(app)
       .post('/api/owner/courts')
       .set('Origin', 'https://evil.example.com')
@@ -412,36 +439,38 @@ describe('Slice 2 Courts CRUD, Venue Settings & Availability (real PostgreSQL)',
   });
 
   it('validates venue timezone/hours, shifts grid UTC instants accurately, and rejects bad/out-of-window dates', async () => {
-    const owner = await loginAs(SEED_ENV.OWNER_EMAIL, SEED_ENV.OWNER_PASSWORD);
+    const admin = await loginAs(SEED_ENV.ADMIN_EMAIL, SEED_ENV.ADMIN_PASSWORD);
+    const venueRes = await pool.query<{ id: string }>('SELECT id FROM public.venues LIMIT 1');
+    const venueId = venueRes.rows[0].id;
 
     // Invalid timezone & hours -> 422
     await request(app)
       .patch('/api/owner/settings')
       .set('Origin', APP_ORIGIN)
-      .set('Cookie', owner.cookie)
-      .send({ timezone: 'Asia/Kolkata' })
+      .set('Cookie', admin.cookie)
+      .send({ venue_id: venueId, timezone: 'Asia/Kolkata' })
       .expect(422);
 
     await request(app)
       .patch('/api/owner/settings')
       .set('Origin', APP_ORIGIN)
-      .set('Cookie', owner.cookie)
-      .send({ open_time: '22:00', close_time: '06:00' })
+      .set('Cookie', admin.cookie)
+      .send({ venue_id: venueId, open_time: '22:00', close_time: '06:00' })
       .expect(422);
 
     await request(app)
       .patch('/api/owner/settings')
       .set('Origin', APP_ORIGIN)
-      .set('Cookie', owner.cookie)
-      .send({ open_time: '06:30' })
+      .set('Cookie', admin.cookie)
+      .send({ venue_id: venueId, open_time: '06:30' })
       .expect(422);
 
     // Change venue timezone to America/New_York and verify UTC slot shift.
     await request(app)
       .patch('/api/owner/settings')
       .set('Origin', APP_ORIGIN)
-      .set('Cookie', owner.cookie)
-      .send({ timezone: 'America/New_York', open_time: '08:00', close_time: '20:00' })
+      .set('Cookie', admin.cookie)
+      .send({ venue_id: venueId, timezone: 'America/New_York', open_time: '08:00', close_time: '20:00' })
       .expect(200);
 
     const gridNy = await request(app)

@@ -48,8 +48,8 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
         return;
       }
 
-      const owner = await createOwnerAccount(deps.pool, parsed.data);
-      res.status(201).json({ owner });
+      const result = await createOwnerAccount(deps.pool, parsed.data);
+      res.status(201).json(result);
     } catch (err) {
       if (err instanceof BookingError) {
         res.status(err.statusCode).json({ error: err.message });

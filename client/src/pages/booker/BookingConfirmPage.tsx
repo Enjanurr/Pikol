@@ -8,6 +8,7 @@ export function BookingConfirmPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
+  const venueId = searchParams.get('venueId') ?? '';
   const courtId = searchParams.get('courtId') ?? '';
   const date = searchParams.get('date') ?? '';
   const startAt = searchParams.get('startAt') ?? '';
@@ -44,7 +45,7 @@ export function BookingConfirmPage() {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    fetchAvailability(date)
+    fetchAvailability(date, venueId || undefined)
       .then((res) => {
         if (cancelled) return;
         setCurrency(res.currency);
@@ -69,7 +70,7 @@ export function BookingConfirmPage() {
     return () => {
       cancelled = true;
     };
-  }, [courtId, date, paramsValid]);
+  }, [courtId, date, venueId, paramsValid]);
 
   const handleConfirm = async () => {
     if (!paramsValid || !court) return;

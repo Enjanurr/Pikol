@@ -81,6 +81,7 @@ export async function seedInitialAccounts(pool: Pool, seedEnv: SeedEnv): Promise
 }
 
 export interface VenueSeedResult {
+  venueInserted: boolean;
   settingsInserted: boolean;
   courtsInserted: number;
 }
@@ -96,41 +97,158 @@ const DEFAULT_COURTS: ReadonlyArray<{
   { name: 'Court 3', type: 'Outdoor', hourlyRate: 500, sortOrder: 3 },
 ];
 
-export async function seedVenueAndCourts(pool: Pool): Promise<VenueSeedResult> {
+const SECOND_OWNER_COURTS: ReadonlyArray<{
+  name: string;
+  type: string;
+  hourlyRate: number;
+  sortOrder: number;
+}> = [
+  { name: 'Court 1', type: 'Indoor', hourlyRate: 650, sortOrder: 1 },
+  { name: 'Court 2', type: 'Indoor', hourlyRate: 650, sortOrder: 2 },
+];
+
+export async function seedVenueAndCourts(
+  pool: Pool,
+  options?: {
+    ownerId?: string;
+    venueName?: string;
+    venueLocation?: string;
+    paymentInstructions?: string | null;
+    courts?: ReadonlyArray<{ name: string; type: string; hourlyRate: number; sortOrder: number }>;
+  },
+): Promise<VenueSeedResult> {
   return withTransaction(pool, async (client) => {
+    let ownerId = options?.ownerId;
+    if (!ownerId) {
+      const ownerRes = await client.query<{ id: string }>(
+        `SELECT id
+         FROM public.users
+         WHERE role = 'OWNER'
+         ORDER BY created_at ASC, id ASC
+         LIMIT 1`,
+      );
+      ownerId = ownerRes.rows[0]?.id;
+    }
+    if (!ownerId) {
+      throw new Error('Cannot seed venue and default courts without an existing OWNER user.');
+    }
+
+    const venueInsert = await client.query<{ id: string }>(
+      `INSERT INTO public.venues (owner_id, name, location, payment_instructions)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (owner_id) DO NOTHING
+       RETURNING id`,
+      [
+        ownerId,
+        options?.venueName ?? 'Pickle Court',
+        options?.venueLocation ?? 'Main Venue',
+        options?.paymentInstructions ?? 'Send GCash/bank payment and upload the receipt screenshot.',
+      ],
+    );
+    const venueInserted = (venueInsert.rowCount ?? 0) > 0;
+
+    let venueId = venueInsert.rows[0]?.id;
+    if (!venueId) {
+      const existingVenue = await client.query<{ id: string }>(
+        `SELECT id FROM public.venues WHERE owner_id = $1`,
+        [ownerId],
+      );
+      venueId = existingVenue.rows[0].id;
+    }
+
     const settingsRes = await client.query(
       `INSERT INTO public.venue_settings (
-         id, timezone, open_time, close_time, currency,
+         venue_id, timezone, open_time, close_time, currency,
          booking_window_days, lead_cutoff_min, cancel_cutoff_hours,
          hold_minutes, review_window_hours, no_show_grace_min,
          max_hours_per_booking, max_pending_per_user, proof_required
        )
-       VALUES (1, 'Asia/Manila', '06:00:00', '22:00:00', 'PHP', 14, 60, 12, 15, 12, 15, 4, 2, TRUE)
-       ON CONFLICT (id) DO NOTHING`,
+       VALUES ($1, 'Asia/Manila', '06:00:00', '22:00:00', 'PHP', 14, 60, 12, 15, 12, 15, 4, 2, TRUE)
+       ON CONFLICT (venue_id) DO NOTHING`,
+      [venueId],
     );
 
     const countRes = await client.query<{ count: number }>(
-      `SELECT COUNT(*)::int AS count FROM public.courts`,
+      `SELECT COUNT(*)::int AS count FROM public.courts WHERE venue_id = $1`,
+      [venueId],
     );
     let courtsInserted = 0;
 
     if (countRes.rows[0].count === 0) {
-      for (const court of DEFAULT_COURTS) {
+      const courtList = options?.courts ?? DEFAULT_COURTS;
+      for (const court of courtList) {
         const res = await client.query(
-          `INSERT INTO public.courts (name, type, hourly_rate, is_active, sort_order)
-           VALUES ($1, $2, $3, TRUE, $4)
-           ON CONFLICT (name) DO NOTHING`,
-          [court.name, court.type, court.hourlyRate, court.sortOrder],
+          `INSERT INTO public.courts (venue_id, name, type, hourly_rate, is_active, sort_order)
+           VALUES ($1, $2, $3, $4, TRUE, $5)
+           ON CONFLICT (venue_id, name) DO NOTHING`,
+          [venueId, court.name, court.type, court.hourlyRate, court.sortOrder],
         );
         courtsInserted += res.rowCount ?? 0;
       }
     }
 
     return {
+      venueInserted,
       settingsInserted: (settingsRes.rowCount ?? 0) > 0,
       courtsInserted,
     };
   });
+}
+
+export async function seedDemoOwnersAndVenues(
+  pool: Pool,
+  seedEnv: SeedEnv,
+  rawEnv: NodeJS.ProcessEnv = process.env,
+): Promise<{
+  accounts: SeedResult;
+  owner2Inserted: boolean;
+  venue1: VenueSeedResult;
+  venue2: VenueSeedResult;
+}> {
+  const accounts = await seedInitialAccounts(pool, seedEnv);
+
+  const owner1Res = await pool.query<{ id: string }>(
+    `SELECT id FROM public.users WHERE LOWER(email) = $1`,
+    [seedEnv.OWNER_EMAIL],
+  );
+  const owner1Id = owner1Res.rows[0].id;
+
+  const owner2Email = normalizeEmail(rawEnv.OWNER2_EMAIL?.trim() || 'owner2@example.com');
+  const owner2Password = rawEnv.OWNER2_PASSWORD?.trim() || 'OwnerPass2!';
+  const owner2Hash = await hashPassword(owner2Password);
+  const owner2Insert = await pool.query<{ id: string }>(
+    `INSERT INTO public.users (name, email, phone, password_hash, role, is_active)
+     VALUES ($1, $2, NULL, $3, 'OWNER', TRUE)
+     ON CONFLICT ((LOWER(email))) DO NOTHING
+     RETURNING id`,
+    ['Second Venue Owner', owner2Email, owner2Hash],
+  );
+  const owner2Inserted = (owner2Insert.rowCount ?? 0) > 0;
+  let owner2Id = owner2Insert.rows[0]?.id;
+  if (!owner2Id) {
+    const existingOwner2 = await pool.query<{ id: string }>(
+      `SELECT id FROM public.users WHERE LOWER(email) = $1`,
+      [owner2Email],
+    );
+    owner2Id = existingOwner2.rows[0].id;
+  }
+
+  const venue1 = await seedVenueAndCourts(pool, {
+    ownerId: owner1Id,
+    venueName: 'Pickle Court',
+    venueLocation: 'Main Venue',
+    paymentInstructions: 'Send GCash/bank payment for Pickle Court and upload the receipt screenshot.',
+    courts: DEFAULT_COURTS,
+  });
+  const venue2 = await seedVenueAndCourts(pool, {
+    ownerId: owner2Id,
+    venueName: 'Riverside Pickleball',
+    venueLocation: 'Riverside Complex',
+    paymentInstructions: 'Send GCash/bank payment for Riverside Pickleball and upload the receipt screenshot.',
+    courts: SECOND_OWNER_COURTS,
+  });
+
+  return { accounts, owner2Inserted, venue1, venue2 };
 }
 
 async function main(): Promise<void> {
@@ -138,10 +256,9 @@ async function main(): Promise<void> {
   const seedEnv = loadSeedEnv(process.env);
   const pool = createPool(seedEnv.DATABASE_URL);
   try {
-    const accounts = await seedInitialAccounts(pool, seedEnv);
-    const venue = await seedVenueAndCourts(pool);
+    const result = await seedDemoOwnersAndVenues(pool, seedEnv, process.env);
     console.log(
-      `Seed complete: owner ${accounts.ownerInserted ? 'inserted' : 'already existed'}, admin ${accounts.adminInserted ? 'inserted' : 'already existed'}, settings ${venue.settingsInserted ? 'inserted' : 'already existed'}, courts inserted=${venue.courtsInserted}.`,
+      `Seed complete: owner1 ${result.accounts.ownerInserted ? 'inserted' : 'existed'}, owner2 ${result.owner2Inserted ? 'inserted' : 'existed'}, admin ${result.accounts.adminInserted ? 'inserted' : 'existed'}, venue1 courts inserted=${result.venue1.courtsInserted}, venue2 courts inserted=${result.venue2.courtsInserted}.`,
     );
   } finally {
     await pool.end();

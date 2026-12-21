@@ -1,20 +1,33 @@
 import type { Pool } from 'pg';
 import { withTransaction } from '../../lib/db.js';
 import { parseTimeToHour } from '../../lib/time.js';
+import type { Role } from '../auth/types.js';
 import { BookingError, type VenueSettings } from '../bookings/types.js';
+import { resolveActorVenueId } from '../venues/service.js';
 import type { PatchSettingsInput } from './validation.js';
 
 const SETTINGS_COLUMNS = `
-  id, timezone, open_time, close_time, currency,
+  venue_id, timezone, open_time, close_time, currency,
   booking_window_days, lead_cutoff_min, cancel_cutoff_hours,
   hold_minutes, review_window_hours, no_show_grace_min,
   max_hours_per_booking, max_pending_per_user, proof_required,
   updated_at
 `;
 
-export async function getVenueSettings(pool: Pool): Promise<VenueSettings> {
+export async function getVenueSettings(
+  pool: Pool,
+  actor: { id: string; role: Role },
+  requestedVenueId?: string,
+  strictPathParam = false,
+): Promise<VenueSettings> {
+  const venueId = await resolveActorVenueId(pool, actor, requestedVenueId, {
+    requiredForAdmin: false,
+    strictPathParam,
+  });
+
   const res = await pool.query<VenueSettings>(
-    `SELECT ${SETTINGS_COLUMNS} FROM public.venue_settings WHERE id = 1`,
+    `SELECT ${SETTINGS_COLUMNS} FROM public.venue_settings WHERE venue_id = $1`,
+    [venueId],
   );
   const row = res.rows[0];
   if (!row) {
@@ -25,11 +38,20 @@ export async function getVenueSettings(pool: Pool): Promise<VenueSettings> {
 
 export async function updateVenueSettings(
   pool: Pool,
+  actor: { id: string; role: Role },
   patch: PatchSettingsInput,
+  requestedVenueId?: string,
+  strictPathParam = false,
 ): Promise<VenueSettings> {
+  const venueId = await resolveActorVenueId(pool, actor, requestedVenueId, {
+    requiredForAdmin: true,
+    strictPathParam,
+  });
+
   return withTransaction(pool, async (client) => {
     const existingRes = await client.query<VenueSettings>(
-      `SELECT ${SETTINGS_COLUMNS} FROM public.venue_settings WHERE id = 1 FOR UPDATE`,
+      `SELECT ${SETTINGS_COLUMNS} FROM public.venue_settings WHERE venue_id = $1 FOR UPDATE`,
+      [venueId],
     );
     const existing = existingRes.rows[0];
     if (!existing) {
@@ -58,7 +80,7 @@ export async function updateVenueSettings(
            max_pending_per_user = $12,
            proof_required = $13,
            updated_at = now()
-       WHERE id = 1
+       WHERE venue_id = $14
        RETURNING ${SETTINGS_COLUMNS}`,
       [
         patch.timezone ?? existing.timezone,
@@ -74,6 +96,7 @@ export async function updateVenueSettings(
         patch.max_hours_per_booking ?? existing.max_hours_per_booking,
         patch.max_pending_per_user ?? existing.max_pending_per_user,
         patch.proof_required ?? existing.proof_required,
+        venueId,
       ],
     );
 

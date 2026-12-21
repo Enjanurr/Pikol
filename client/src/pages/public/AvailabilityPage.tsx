@@ -4,8 +4,10 @@ import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
 import {
   fetchAvailability,
+  fetchPublicVenues,
   type AvailabilityCourt,
   type AvailabilityResponse,
+  type PublicVenue,
   type SlotState,
 } from '../../lib/venue-api';
 
@@ -26,6 +28,8 @@ export function AvailabilityPage() {
   const navigate = useNavigate();
   const isStaff = user?.role === 'OWNER' || user?.role === 'ADMIN';
 
+  const [venues, setVenues] = useState<PublicVenue[]>([]);
+  const [selectedVenueId, setSelectedVenueId] = useState<string>('');
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [data, setData] = useState<AvailabilityResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -33,16 +37,19 @@ export function AvailabilityPage() {
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const [selection, setSelection] = useState<SelectedRange | null>(null);
 
-  const load = useCallback(async (date?: string) => {
+  const load = useCallback(async (date?: string, venueId?: string) => {
     setLoading(true);
     setError(null);
     setSelectionError(null);
     setSelection(null);
     try {
-      const response = await fetchAvailability(date);
+      const response = await fetchAvailability(date, venueId || undefined);
       setData(response);
       if (!date) {
         setSelectedDate(response.date);
+      }
+      if (!venueId && response.venue?.id) {
+        setSelectedVenueId(response.venue.id);
       }
     } catch (err) {
       if (err instanceof ApiError) {
@@ -56,13 +63,26 @@ export function AvailabilityPage() {
   }, []);
 
   useEffect(() => {
-    void load();
+    void fetchPublicVenues()
+      .then((list) => {
+        setVenues(list);
+        const firstId = list[0]?.id ?? '';
+        setSelectedVenueId(firstId);
+        return load(undefined, firstId || undefined);
+      })
+      .catch(() => load());
   }, [load]);
+
+  const handleVenueChange = (nextVenueId: string) => {
+    setSelectedVenueId(nextVenueId);
+    setSelectedDate('');
+    void load(undefined, nextVenueId);
+  };
 
   const handleDateChange = (nextDate: string) => {
     setSelectedDate(nextDate);
     if (nextDate) {
-      void load(nextDate);
+      void load(nextDate, selectedVenueId || undefined);
     }
   };
 
@@ -120,6 +140,7 @@ export function AvailabilityPage() {
     const first = selectedSlots[0];
     const last = selectedSlots[selectedSlots.length - 1];
     const params = new URLSearchParams({
+      venueId: data.venue.id,
       courtId: selectedCourt.id,
       date: data.date,
       startAt: first.startAt,
@@ -146,6 +167,23 @@ export function AvailabilityPage() {
         </div>
 
         <div className="date-picker-group">
+          {venues.length > 1 && (
+            <>
+              <label htmlFor="availability-venue">Venue</label>
+              <select
+                id="availability-venue"
+                value={selectedVenueId}
+                onChange={(e) => handleVenueChange(e.target.value)}
+              >
+                {venues.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                    {v.location ? ` (${v.location})` : ''}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           <label htmlFor="availability-date">Date</label>
           <input
             id="availability-date"
@@ -158,7 +196,7 @@ export function AvailabilityPage() {
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            onClick={() => void load(selectedDate || undefined)}
+            onClick={() => void load(selectedDate || undefined, selectedVenueId || undefined)}
             disabled={loading}
           >
             Refresh

@@ -12,9 +12,13 @@
 
 **refresh_tokens**: id (jti), user_id (FK -> users.id), family_id, token_hash (unique, SHA-256), expires_at, created_at, revoked_at (nullable), revoke_reason (ROTATED | LOGOUT | REUSE | DISABLED, nullable), replaced_by_id (nullable FK -> refresh_tokens.id)
 
-**courts**: id, name (unique), type, hourly_rate (>= 0), is_active, sort_order, created_at
+**venues**: id, owner_id (FK -> users.id, UNIQUE in MVP — 1 venue per owner), name, location, payment_instructions, created_at, updated_at
+- One venue per `OWNER` in MVP. `OWNER` ownership is always derived from `req.authUser.id -> venues.owner_id` (never from client-sent `owner_id` or `venue_id`).
 
-**venue_settings** (exactly one row): timezone (default Asia/Manila; settings accept only IANA timezones with whole-hour UTC offsets), open_time, close_time (> open), currency, booking_window_days, lead_cutoff_min, cancel_cutoff_hours, hold_minutes, review_window_hours, no_show_grace_min, max_hours_per_booking, max_pending_per_user, proof_required
+**courts**: id, venue_id (FK -> venues.id, NOT NULL, indexed), name (unique per venue: `UNIQUE(venue_id, name)`), type, hourly_rate (>= 0), is_active, sort_order, created_at
+- `OWNER` accounts only see and manage courts belonging to their own venue (`venues.owner_id = actor.id`) and bookings on those courts (`404` on another owner's venue, court, settings, booking, or proof). `ADMIN` manages all venues, courts, and bookings. Public APIs (`/api/venues`, `/api/courts`, `/api/availability`) display active venues/courts without exposing `owner_id`.
+
+**venue_settings** (one row per venue): venue_id (PK, FK -> venues.id), timezone (default Asia/Manila; settings accept only IANA timezones with whole-hour UTC offsets), open_time, close_time (> open), currency, booking_window_days, lead_cutoff_min, cancel_cutoff_hours, hold_minutes, review_window_hours, no_show_grace_min, max_hours_per_booking, max_pending_per_user, proof_required, updated_at
 
 **bookings**
 - id, court_id (required), user_id (nullable)
@@ -30,7 +34,7 @@
 - created_at, updated_at, cancelled_at, cancelled_by (nullable FK -> users.id)
 
 ## Relationships
-- user 1:N refresh_tokens; court 1:N bookings; user 1:N bookings (user_id, created_by, cancelled_by)
+- user 1:N refresh_tokens; user 1:1 venue (MVP); venue 1:1 venue_settings; venue 1:N courts; court 1:N bookings; user 1:N bookings (user_id, created_by, cancelled_by)
 - Foreign keys restrict deletion.
 
 ## Design Note
@@ -43,7 +47,7 @@ Blocks live in bookings (kind = BLOCK) instead of a blocked_slots table, so one 
 4. ONLINE kind requires user_id; WALK_IN requires guest_name and created_by; BLOCK requires note, created_by, and zero price.
 5. total_price >= 0.
 6. Indexes: (court_id, start_at), (user_id, start_at), expires_at for PENDING, partial unique (user_id, idempotency_key) WHERE user_id IS NOT NULL AND idempotency_key IS NOT NULL, refresh_tokens(user_id, family_id).
-7. Public Data API lockdown: enable RLS with no public policies on every app table (`users`, `refresh_tokens`, `courts`, `venue_settings`, `bookings`) in SQL migrations, blocking public Supabase Data API access regardless of project defaults. Express connects with a privileged server-side Postgres role (bypassing RLS), while enabling RLS with no public policies (and conditionally revoking `anon`/`authenticated` table grants inside `IF EXISTS (SELECT 1 FROM pg_roles ...)` so migrations run cleanly on both Supabase and plain PostgreSQL test DBs) blocks all Supabase Data API access; tests verify `pg_class.relrowsecurity = true`, zero rows in `pg_policies`, and access denial for a non-bypass role.
+7. Public Data API lockdown: enable RLS with no public policies on every app table (`users`, `refresh_tokens`, `venues`, `courts`, `venue_settings`, `bookings`) in SQL migrations, blocking public Supabase Data API access regardless of project defaults. Express connects with a privileged server-side Postgres role (bypassing RLS), while enabling RLS with no public policies (and conditionally revoking `anon`/`authenticated` table grants inside `IF EXISTS (SELECT 1 FROM pg_roles ...)` so migrations run cleanly on both Supabase and plain PostgreSQL test DBs) blocks all Supabase Data API access; tests verify `pg_class.relrowsecurity = true`, zero rows in `pg_policies`, and access denial for a non-bypass role.
 
 ## Hold Expiry
 The constraint cannot depend on the current time, so an expired PENDING row still blocks until its status changes.
@@ -63,5 +67,5 @@ The constraint cannot depend on the current time, so an expired PENDING row stil
 - Constraint violations map to HTTP 409.
 
 ## Seed Rules
-- Insert only if missing (ON CONFLICT DO NOTHING): first OWNER and ADMIN from env (Phase 1); venue_settings and 3 default courts if none exist (Slice 1).
+- Insert only if missing (ON CONFLICT DO NOTHING): first OWNER and ADMIN from env (Phase 1); two demo owners each with their own venue, per-venue `venue_settings`, and default courts (multi-owner seed).
 - Re-seeding never overwrites an existing user's password_hash, role, or is_active.

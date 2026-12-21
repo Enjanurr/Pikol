@@ -31,11 +31,26 @@ import {
 import { getPaymentProofStream } from '../modules/payments/service.js';
 import { getVenueSettings, updateVenueSettings } from '../modules/settings/service.js';
 import { patchSettingsSchema } from '../modules/settings/validation.js';
+import {
+  getManagedVenue,
+  listManagedVenues,
+  updateManagedVenue,
+} from '../modules/venues/service.js';
+import { patchVenueSchema, venueIdParamSchema } from '../modules/venues/validation.js';
 
 export interface OwnerRouterDeps {
   pool: Pool;
   config: RuntimeConfig;
   proofStorage: ProofStorage;
+}
+
+function readOptionalVenueId(raw: unknown): { ok: true; value: string | undefined } | { ok: false } {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: undefined };
+  }
+  const parsed = venueIdParamSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false };
+  return { ok: true, value: parsed.data };
 }
 
 export function createOwnerRouter(deps: OwnerRouterDeps): Router {
@@ -48,9 +63,117 @@ export function createOwnerRouter(deps: OwnerRouterDeps): Router {
     res.json({ ok: true, scope: 'owner' });
   });
 
-  router.get('/courts', async (_req, res, next) => {
+  // Venues
+  router.get('/venues', async (req, res, next) => {
     try {
-      const courts = await listAllCourts(deps.pool);
+      const venues = await listManagedVenues(deps.pool, {
+        id: req.authUser!.id,
+        role: req.authUser!.role,
+      });
+      res.json({ venues });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/venue', async (req, res, next) => {
+    try {
+      const qVenue = readOptionalVenueId(req.query.venue_id);
+      if (!qVenue.ok) {
+        res.status(422).json({ error: 'Invalid venue_id.' });
+        return;
+      }
+      const venue = await getManagedVenue(
+        deps.pool,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        qVenue.value,
+      );
+      res.json({ venue });
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.patch('/venue', async (req, res, next) => {
+    try {
+      const parsed = patchVenueSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(422).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid venue details.',
+        });
+        return;
+      }
+      const qVenue = readOptionalVenueId(req.query.venue_id);
+      if (!qVenue.ok) {
+        res.status(422).json({ error: 'Invalid venue_id.' });
+        return;
+      }
+      // ADMIN must explicitly supply venue_id; OWNER always ignores client venue_id/owner_id.
+      const requestedVenueId = parsed.data.venue_id ?? qVenue.value;
+      const venue = await updateManagedVenue(
+        deps.pool,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        parsed.data,
+        requestedVenueId,
+      );
+      res.json({ venue });
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.patch('/venues/:id', async (req, res, next) => {
+    try {
+      const idParsed = venueIdParamSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(422).json({ error: 'Invalid venue ID.' });
+        return;
+      }
+      const parsed = patchVenueSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(422).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid venue details.',
+        });
+        return;
+      }
+      const venue = await updateManagedVenue(
+        deps.pool,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        parsed.data,
+        idParsed.data,
+        true,
+      );
+      res.json({ venue });
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  // Courts
+  router.get('/courts', async (req, res, next) => {
+    try {
+      const qVenue = readOptionalVenueId(req.query.venue_id);
+      if (!qVenue.ok) {
+        res.status(422).json({ error: 'Invalid venue_id.' });
+        return;
+      }
+      const courts = await listAllCourts(
+        deps.pool,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        qVenue.value,
+      );
       res.json({ courts });
     } catch (err) {
       next(err);
@@ -67,7 +190,11 @@ export function createOwnerRouter(deps: OwnerRouterDeps): Router {
         return;
       }
 
-      const court = await createCourt(deps.pool, parsed.data);
+      const court = await createCourt(
+        deps.pool,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        parsed.data,
+      );
       res.status(201).json({ court });
     } catch (err) {
       if (err instanceof BookingError) {
@@ -94,7 +221,12 @@ export function createOwnerRouter(deps: OwnerRouterDeps): Router {
         return;
       }
 
-      const result = await updateCourt(deps.pool, idParsed.data, bodyParsed.data);
+      const result = await updateCourt(
+        deps.pool,
+        idParsed.data,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        bodyParsed.data,
+      );
       res.json(result);
     } catch (err) {
       if (err instanceof BookingError) {
@@ -105,9 +237,19 @@ export function createOwnerRouter(deps: OwnerRouterDeps): Router {
     }
   });
 
-  router.get('/settings', async (_req, res, next) => {
+  // Settings (per venue)
+  router.get('/settings', async (req, res, next) => {
     try {
-      const settings = await getVenueSettings(deps.pool);
+      const qVenue = readOptionalVenueId(req.query.venue_id);
+      if (!qVenue.ok) {
+        res.status(422).json({ error: 'Invalid venue_id.' });
+        return;
+      }
+      const settings = await getVenueSettings(
+        deps.pool,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        qVenue.value,
+      );
       res.json({ settings });
     } catch (err) {
       if (err instanceof BookingError) {
@@ -127,8 +269,21 @@ export function createOwnerRouter(deps: OwnerRouterDeps): Router {
         });
         return;
       }
+      const rawVenue =
+        (typeof req.body?.venue_id === 'string' ? req.body.venue_id : undefined) ??
+        req.query.venue_id;
+      const qVenue = readOptionalVenueId(rawVenue);
+      if (!qVenue.ok) {
+        res.status(422).json({ error: 'Invalid venue_id.' });
+        return;
+      }
 
-      const settings = await updateVenueSettings(deps.pool, parsed.data);
+      const settings = await updateVenueSettings(
+        deps.pool,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        parsed.data,
+        qVenue.value,
+      );
       res.json({ settings });
     } catch (err) {
       if (err instanceof BookingError) {
@@ -139,6 +294,61 @@ export function createOwnerRouter(deps: OwnerRouterDeps): Router {
     }
   });
 
+  router.get('/venues/:id/settings', async (req, res, next) => {
+    try {
+      const idParsed = venueIdParamSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(422).json({ error: 'Invalid venue ID.' });
+        return;
+      }
+      const settings = await getVenueSettings(
+        deps.pool,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        idParsed.data,
+        true,
+      );
+      res.json({ settings });
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.patch('/venues/:id/settings', async (req, res, next) => {
+    try {
+      const idParsed = venueIdParamSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(422).json({ error: 'Invalid venue ID.' });
+        return;
+      }
+      const parsed = patchSettingsSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(422).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid venue settings.',
+        });
+        return;
+      }
+      const settings = await updateVenueSettings(
+        deps.pool,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        parsed.data,
+        idParsed.data,
+        true,
+      );
+      res.json({ settings });
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  // Bookings & payment review
   router.get('/bookings', async (req, res, next) => {
     try {
       const parsed = ownerBookingsQuerySchema.safeParse(req.query);
@@ -149,7 +359,10 @@ export function createOwnerRouter(deps: OwnerRouterDeps): Router {
         return;
       }
 
-      const data = await listOwnerBookings(deps.pool, parsed.data, req.authUser!.role);
+      const data = await listOwnerBookings(deps.pool, parsed.data, {
+        id: req.authUser!.id,
+        role: req.authUser!.role,
+      });
       res.json(data);
     } catch (err) {
       if (err instanceof BookingError) {

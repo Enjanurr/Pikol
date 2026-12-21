@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
 import {
+  fetchManagedVenues,
   fetchOwnerSettings,
   updateOwnerSettings,
+  type ManagedVenue,
   type VenueSettings,
 } from '../../lib/venue-api';
 
@@ -11,38 +14,62 @@ function toHourInput(timeStr: string): string {
 }
 
 export function OwnerSettingsPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
+  const [venues, setVenues] = useState<ManagedVenue[]>([]);
+  const [selectedVenueId, setSelectedVenueId] = useState<string>('');
   const [settings, setSettings] = useState<VenueSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (venueIdOverride?: string) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchOwnerSettings();
+      let targetVenueId = venueIdOverride;
+      if (isAdmin && !targetVenueId) {
+        const list = await fetchManagedVenues();
+        setVenues(list);
+        targetVenueId = list[0]?.id;
+        if (targetVenueId) {
+          setSelectedVenueId(targetVenueId);
+        }
+      }
+      const data = await fetchOwnerSettings(targetVenueId || undefined);
       setSettings(data);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load venue settings.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  const handleVenueChange = (nextVenueId: string) => {
+    setSelectedVenueId(nextVenueId);
+    setNotice(null);
+    void load(nextVenueId);
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!settings) return;
+    if (isAdmin && !selectedVenueId) {
+      setError('Select a venue before saving settings.');
+      return;
+    }
     setError(null);
     setNotice(null);
     setSaving(true);
 
     try {
       const updated = await updateOwnerSettings({
+        ...(isAdmin ? { venue_id: selectedVenueId } : {}),
         timezone: settings.timezone.trim(),
         open_time: toHourInput(settings.open_time),
         close_time: toHourInput(settings.close_time),
@@ -77,6 +104,25 @@ export function OwnerSettingsPage() {
         </div>
       </div>
 
+      {isAdmin && venues.length > 0 && (
+        <div className="card wide-card section-card">
+          <div className="field">
+            <label htmlFor="s-venue">Venue</label>
+            <select
+              id="s-venue"
+              value={selectedVenueId}
+              onChange={(e) => handleVenueChange(e.target.value)}
+              disabled={saving}
+            >
+              {venues.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name} ({v.owner_email}){v.owner_is_active ? '' : ' — Disabled'}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
       {error && (
         <div className="alert alert-error" role="alert">
           {error}

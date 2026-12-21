@@ -49,6 +49,11 @@ export interface AvailabilityCourt {
 }
 
 export interface AvailabilityResponse {
+  venue: {
+    id: string;
+    name: string;
+    location: string;
+  };
   date: string;
   timezone: string;
   currency: string;
@@ -91,21 +96,50 @@ export function computeSlotState(
 export async function getAvailabilityForDate(
   pool: Pool,
   rawDate?: string,
+  venueId?: string,
 ): Promise<AvailabilityResponse> {
-  const settingsRes = await pool.query<VenueSettings & { db_now: Date }>(
+  // Only active owners' venues are publicly visible.
+  const params: unknown[] = [];
+  let venueWhere = 'WHERE u.is_active = TRUE';
+  if (venueId) {
+    params.push(venueId);
+    venueWhere += ' AND v.id = $1';
+  }
+
+  const settingsRes = await pool.query<
+    VenueSettings & {
+      venue_name: string;
+      venue_location: string;
+      db_now: Date;
+    }
+  >(
     `SELECT
-       id, timezone, open_time, close_time, currency,
-       booking_window_days, lead_cutoff_min, cancel_cutoff_hours,
-       hold_minutes, review_window_hours, no_show_grace_min,
-       max_hours_per_booking, max_pending_per_user, proof_required,
-       updated_at, now() AS db_now
-     FROM public.venue_settings
-     WHERE id = 1`,
+       s.venue_id, s.timezone, s.open_time, s.close_time, s.currency,
+       s.booking_window_days, s.lead_cutoff_min, s.cancel_cutoff_hours,
+       s.hold_minutes, s.review_window_hours, s.no_show_grace_min,
+       s.max_hours_per_booking, s.max_pending_per_user, s.proof_required,
+       s.updated_at,
+       v.name AS venue_name,
+       v.location AS venue_location,
+       now() AS db_now
+     FROM public.venues v
+     JOIN public.users u ON u.id = v.owner_id
+     JOIN public.venue_settings s ON s.venue_id = v.id
+     ${venueWhere}
+     ORDER BY v.created_at ASC, v.name ASC
+     LIMIT 1`,
+    params,
   );
   const settings = settingsRes.rows[0];
   if (!settings) {
-    throw new BookingError(404, 'Venue settings not configured.');
+    throw new BookingError(404, 'Venue not found or currently unavailable.');
   }
+
+  const venue = {
+    id: settings.venue_id,
+    name: settings.venue_name,
+    location: settings.venue_location,
+  };
 
   const minDate = getVenueLocalParts(settings.db_now, settings.timezone).date;
   const maxDate = addDaysToDateString(minDate, settings.booking_window_days);
@@ -138,9 +172,10 @@ export async function getAvailabilityForDate(
     });
   }
 
-  const activeCourts = await listActiveCourts(pool);
+  const activeCourts = await listActiveCourts(pool, settings.venue_id);
   if (activeCourts.length === 0 || slots.length === 0) {
     return {
+      venue,
       date: targetDate,
       timezone: settings.timezone,
       currency: settings.currency,
@@ -209,6 +244,7 @@ export async function getAvailabilityForDate(
   });
 
   return {
+    venue,
     date: targetDate,
     timezone: settings.timezone,
     currency: settings.currency,

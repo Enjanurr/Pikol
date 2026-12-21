@@ -4,6 +4,8 @@ coverage/
 .vite/
 *.log
 .DS_Store
+desktop.ini
+Thumbs.db
 
 **/.env
 **/.env.*

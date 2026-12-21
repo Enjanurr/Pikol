@@ -184,6 +184,13 @@ export function BookingDetailPage() {
 
       <dl className="summary-list">
         <div>
+          <dt>Venue</dt>
+          <dd>
+            {booking.venue_name}
+            {booking.venue_location ? ` (${booking.venue_location})` : ''}
+          </dd>
+        </div>
+        <div>
           <dt>Court</dt>
           <dd>
             {booking.court_name} ({booking.court_type})
@@ -216,10 +223,17 @@ export function BookingDetailPage() {
       </dl>
 
       {booking.status === 'PENDING' && !booking.proof_submitted && !holdExpired && (
-        <div className="countdown-box">
-          <div className="countdown-label">Time left to upload payment proof</div>
-          <div className="countdown-value">{formatCountdown(remainingMs)}</div>
-        </div>
+        <>
+          <div className="countdown-box">
+            <div className="countdown-label">Time left to upload payment proof</div>
+            <div className="countdown-value">{formatCountdown(remainingMs)}</div>
+          </div>
+          {booking.payment_instructions && (
+            <div className="alert alert-info" style={{ marginTop: '0.75rem' }}>
+              <strong>Payment instructions:</strong> {booking.payment_instructions}
+            </div>
+          )}
+        </>
       )}
 
       {booking.status === 'PENDING' && booking.proof_submitted && !holdExpired && (

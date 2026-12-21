@@ -107,7 +107,12 @@ export async function submitPaymentProof(
          payment_reference = $3,
          proof_submitted_at = now(),
          expires_at = LEAST(
-           now() + ((SELECT review_window_hours FROM public.venue_settings WHERE id = 1) * interval '1 hour'),
+           now() + (
+             (SELECT s.review_window_hours
+              FROM public.courts c
+              JOIN public.venue_settings s ON s.venue_id = c.venue_id
+              WHERE c.id = b.court_id) * interval '1 hour'
+           ),
            b.start_at
          ),
          updated_at = now()
@@ -173,18 +178,22 @@ export async function getPaymentProofStream(
     throw new BookingError(403, 'Only owner or admin accounts can view payment proofs.');
   }
 
-  const res = await pool.query<{ proof_file_key: string | null }>(
-    `SELECT proof_file_key FROM public.bookings WHERE id = $1`,
+  const res = await pool.query<{ proof_file_key: string | null; venue_owner_id: string }>(
+    `SELECT b.proof_file_key, v.owner_id AS venue_owner_id
+     FROM public.bookings b
+     JOIN public.courts c ON c.id = b.court_id
+     JOIN public.venues v ON v.id = c.venue_id
+     WHERE b.id = $1`,
     [bookingId],
   );
-  const key = res.rows[0]?.proof_file_key ?? null;
-  if (!key) {
+  const row = res.rows[0];
+  if (!row || !row.proof_file_key || (actor.role === 'OWNER' && row.venue_owner_id !== actor.id)) {
     throw new BookingError(404, 'Payment proof not found.');
   }
 
-  const stream = await storage.getProofStream(key);
+  const stream = await storage.getProofStream(row.proof_file_key);
   return {
-    contentType: resolveSafeProofContentType(stream.contentType, key),
+    contentType: resolveSafeProofContentType(stream.contentType, row.proof_file_key),
     body: stream.body,
   };
 }

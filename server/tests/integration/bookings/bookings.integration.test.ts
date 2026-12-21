@@ -71,14 +71,28 @@ describe('Slice 1 Bookings schema & integrity (real PostgreSQL)', () => {
         ),
     );
 
-    // Apply Slice 1 migration cleanly from scratch on test DB.
+    // Apply Slice 1 + Slice 6 + Multi-Owner migrations cleanly from scratch on test DB.
+    await pool.query(
+      'DROP TABLE IF EXISTS public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
+    );
     const slice1Raw = await readFile(
       resolve(__dirname, '../../../db/migrations/0002_slice1_bookings.sql'),
       'utf8',
     );
-    const [upSql, downSql] = slice1Raw.split('-- Down Migration');
-    await pool.query(downSql);
+    const [upSql] = slice1Raw.split('-- Down Migration');
     await pool.query(upSql);
+
+    const slice6Raw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0003_court_owner_scoping.sql'),
+      'utf8',
+    );
+    await pool.query(slice6Raw.split('-- Down Migration')[0]);
+
+    const multiOwnerRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0004_multi_owner_venues.sql'),
+      'utf8',
+    );
+    await pool.query(multiOwnerRaw.split('-- Down Migration')[0]);
 
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     const todayVenue = getVenueLocalParts(nowRes.rows[0].db_now, 'Asia/Manila').date;
@@ -87,8 +101,15 @@ describe('Slice 1 Bookings schema & integrity (real PostgreSQL)', () => {
 
   beforeEach(async () => {
     await pool.query(
-      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
+      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.venues, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
     );
+    await seedInitialAccounts(pool, {
+      DATABASE_URL: process.env.TEST_DATABASE_URL!,
+      OWNER_EMAIL: 'fixture-owner@example.com',
+      OWNER_PASSWORD: 'owner-password-1',
+      ADMIN_EMAIL: 'fixture-admin@example.com',
+      ADMIN_PASSWORD: 'admin-password-1',
+    });
     await seedVenueAndCourts(pool);
     const courtsRes = await pool.query<{ id: string }>(
       'SELECT id FROM public.courts ORDER BY sort_order ASC',
@@ -119,19 +140,20 @@ describe('Slice 1 Bookings schema & integrity (real PostgreSQL)', () => {
       `SELECT relname, relrowsecurity
        FROM pg_class c
        JOIN pg_namespace n ON n.oid = c.relnamespace
-       WHERE n.nspname = 'public' AND c.relname IN ('venue_settings', 'courts', 'bookings')
+       WHERE n.nspname = 'public' AND c.relname IN ('venues', 'venue_settings', 'courts', 'bookings')
        ORDER BY relname`,
     );
     expect(rlsRes.rows).toEqual([
       { relname: 'bookings', relrowsecurity: true },
       { relname: 'courts', relrowsecurity: true },
       { relname: 'venue_settings', relrowsecurity: true },
+      { relname: 'venues', relrowsecurity: true },
     ]);
 
     const policyRes = await pool.query<{ count: string }>(
       `SELECT COUNT(*)::text AS count
        FROM pg_policies
-       WHERE schemaname = 'public' AND tablename IN ('venue_settings', 'courts', 'bookings')`,
+       WHERE schemaname = 'public' AND tablename IN ('venues', 'venue_settings', 'courts', 'bookings')`,
     );
     expect(policyRes.rows[0].count).toBe('0');
 
@@ -148,7 +170,7 @@ describe('Slice 1 Bookings schema & integrity (real PostgreSQL)', () => {
         await client.query('SET LOCAL ROLE rls_s1_probe');
       }
 
-      for (const tbl of ['venue_settings', 'courts', 'bookings']) {
+      for (const tbl of ['venues', 'venue_settings', 'courts', 'bookings']) {
         let blockedOrEmpty = false;
         try {
           const rows = await client.query(`SELECT * FROM public.${tbl}`);
@@ -177,17 +199,17 @@ describe('Slice 1 Bookings schema & integrity (real PostgreSQL)', () => {
   it('seeds venue_settings and 3 default courts insert-only without overwriting or re-adding', async () => {
     // Re-running seed changes nothing.
     const second = await seedVenueAndCourts(pool);
-    expect(second).toEqual({ settingsInserted: false, courtsInserted: 0 });
+    expect(second).toEqual({ venueInserted: false, settingsInserted: false, courtsInserted: 0 });
 
     // Modify settings and remove 2 courts (leaving 1) -> seed still does not overwrite or re-add.
-    await pool.query(`UPDATE public.venue_settings SET max_hours_per_booking = 6 WHERE id = 1`);
+    await pool.query(`UPDATE public.venue_settings SET max_hours_per_booking = 6`);
     await pool.query(`DELETE FROM public.courts WHERE sort_order > 1`);
 
     const third = await seedVenueAndCourts(pool);
-    expect(third).toEqual({ settingsInserted: false, courtsInserted: 0 });
+    expect(third).toEqual({ venueInserted: false, settingsInserted: false, courtsInserted: 0 });
 
     const settings = await pool.query<{ max_hours_per_booking: number }>(
-      `SELECT max_hours_per_booking FROM public.venue_settings WHERE id = 1`,
+      `SELECT max_hours_per_booking FROM public.venue_settings`,
     );
     expect(settings.rows[0].max_hours_per_booking).toBe(6);
 
@@ -338,7 +360,7 @@ describe('Slice 1 Bookings schema & integrity (real PostgreSQL)', () => {
     ).rejects.toMatchObject({ statusCode: 422 });
 
     // proof_required = false creates CONFIRMED booking with server-calculated price snapshot.
-    await pool.query(`UPDATE public.venue_settings SET proof_required = FALSE WHERE id = 1`);
+    await pool.query(`UPDATE public.venue_settings SET proof_required = FALSE`);
     const confirmed = await createOnlineBooking(
       pool,
       { id: booker, role: 'BOOKER' },

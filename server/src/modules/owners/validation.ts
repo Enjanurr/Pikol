@@ -29,6 +29,27 @@ export const createOwnerSchema = z.object({
       if (val === undefined || val === null || val === '') return null;
       return val;
     }),
+  venue_name: z
+    .string()
+    .trim()
+    .min(1, 'Venue name is required.')
+    .max(120, 'Venue name must be at most 120 characters.'),
+  venue_location: z
+    .string()
+    .trim()
+    .max(200, 'Venue location must be at most 200 characters.')
+    .optional()
+    .default(''),
+  payment_instructions: z
+    .string()
+    .trim()
+    .max(1000, 'Payment instructions must be at most 1000 characters.')
+    .optional()
+    .nullable()
+    .transform((val) => {
+      if (val === undefined || val === null || val === '') return null;
+      return val;
+    }),
 });
 
 export const patchOwnerSchema = z.object({

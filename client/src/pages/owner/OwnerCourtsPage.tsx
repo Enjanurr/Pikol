@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
 import {
   createOwnerCourt,
+  fetchManagedVenues,
   fetchOwnerCourts,
   updateOwnerCourt,
   type FutureCourtBooking,
+  type ManagedVenue,
   type OwnerCourt,
 } from '../../lib/venue-api';
 
@@ -13,6 +16,7 @@ interface CourtFormState {
   type: string;
   hourly_rate: string;
   sort_order: string;
+  venue_id: string;
 }
 
 const EMPTY_FORM: CourtFormState = {
@@ -20,10 +24,15 @@ const EMPTY_FORM: CourtFormState = {
   type: 'Outdoor',
   hourly_rate: '500',
   sort_order: '0',
+  venue_id: '',
 };
 
 export function OwnerCourtsPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
+
   const [courts, setCourts] = useState<OwnerCourt[]>([]);
+  const [venues, setVenues] = useState<ManagedVenue[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -43,14 +52,21 @@ export function OwnerCourtsPage() {
     setLoading(true);
     setError(null);
     try {
-      const list = await fetchOwnerCourts();
+      const [list, venueList] = await Promise.all([
+        fetchOwnerCourts(),
+        isAdmin ? fetchManagedVenues() : Promise.resolve([]),
+      ]);
       setCourts(list);
+      setVenues(venueList);
+      if (isAdmin && venueList.length > 0) {
+        setCreateForm((prev) => (prev.venue_id ? prev : { ...prev, venue_id: venueList[0].id }));
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load courts.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     void load();
@@ -79,8 +95,13 @@ export function OwnerCourtsPage() {
         type: createForm.type.trim(),
         hourly_rate: rate,
         sort_order: sortOrder,
+        ...(isAdmin ? { venue_id: createForm.venue_id } : {}),
       });
-      setCreateForm({ ...EMPTY_FORM, sort_order: String(courts.length + 1) });
+      setCreateForm({
+        ...EMPTY_FORM,
+        sort_order: String(courts.length + 1),
+        venue_id: createForm.venue_id,
+      });
       setNotice(`Added "${created.name}". It is now visible on the availability grid.`);
       await load();
     } catch (err) {
@@ -97,6 +118,7 @@ export function OwnerCourtsPage() {
       type: court.type,
       hourly_rate: String(court.hourly_rate),
       sort_order: String(court.sort_order),
+      venue_id: court.venue_id,
     });
     setError(null);
   };
@@ -173,8 +195,12 @@ export function OwnerCourtsPage() {
     <section className="page-container">
       <div className="page-header">
         <div>
-          <h1>Courts Management</h1>
-          <p className="subtitle">Add, update, deactivate, or reactivate courts. Courts are never deleted.</p>
+          <h1>{isAdmin ? 'Courts Management' : 'My Courts'}</h1>
+          <p className="subtitle">
+            {isAdmin
+              ? 'Manage all courts across all owners. Courts are never deleted.'
+              : 'Add, update, deactivate, or reactivate your own courts. Courts are never deleted.'}
+          </p>
         </div>
       </div>
 
@@ -257,6 +283,24 @@ export function OwnerCourtsPage() {
               disabled={creating}
             />
           </div>
+          {isAdmin && (
+            <div className="field">
+              <label htmlFor="new-court-venue">Venue</label>
+              <select
+                id="new-court-venue"
+                value={createForm.venue_id}
+                onChange={(e) => setCreateForm((prev) => ({ ...prev, venue_id: e.target.value }))}
+                disabled={creating || venues.length === 0}
+                required
+              >
+                {venues.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name} ({v.owner_email})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="field field-action">
             <button type="submit" className="btn btn-primary" disabled={creating}>
               {creating ? 'Adding...' : 'Add court'}
@@ -266,11 +310,13 @@ export function OwnerCourtsPage() {
       </div>
 
       <div className="card wide-card section-card">
-        <h2>All Courts</h2>
+        <h2>{isAdmin ? 'All Courts' : 'My Courts'}</h2>
         {loading ? (
           <p aria-busy="true">Loading courts...</p>
         ) : courts.length === 0 ? (
-          <p className="muted">No courts exist yet.</p>
+          <p className="muted">
+            {isAdmin ? 'No courts exist yet.' : "You haven't added any courts yet."}
+          </p>
         ) : (
           <div className="grid-scroll">
             <table className="data-table">
@@ -278,6 +324,7 @@ export function OwnerCourtsPage() {
                 <tr>
                   <th>Name</th>
                   <th>Type</th>
+                  {isAdmin && <th>Owner</th>}
                   <th>Hourly rate</th>
                   <th>Sort</th>
                   <th>Status</th>
@@ -315,6 +362,14 @@ export function OwnerCourtsPage() {
                           court.type
                         )}
                       </td>
+                      {isAdmin && (
+                        <td>
+                          <div>{court.venue_name ?? '—'}</div>
+                          {court.owner_email && (
+                            <div className="field-hint">{court.owner_email}</div>
+                          )}
+                        </td>
+                      )}
                       <td>
                         {isEditing ? (
                           <input

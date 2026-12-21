@@ -31,6 +31,7 @@
 - Never hard-delete courts or bookings.
 - Store instants in UTC; display and evaluate rules in the venue timezone.
 - Never trust client values for price, status, role, user ID, or time rules.
+- Derive venue and court ownership strictly from the logged-in user (never from a client-sent `owner_id` or `venue_id`); another owner's record returns 404.
 - Status changes go through one booking service that validates transitions.
 - Expiry and auto-complete jobs must be safe if the Express server sleeps or restarts (idempotent, DB-time driven, and booking, availability, proof, approval, cancel, and read paths never depend on the sweep timer).
 
@@ -44,7 +45,7 @@
 - Hash passwords with Argon2id (@node-rs/argon2); rate-limit auth and booking creation using an explicit TRUST_PROXY hop count (0 in dev, 1+ in prod; never blind true) and dual login keys (per-IP and IP + normalized email). Validate OWNER_*/ADMIN_* seed credentials only in the seed script (not on API boot); fail fast on API boot in production if COOKIE_SECURE is not true or APP_ORIGIN is not https://.
 - Disabled accounts (is_active = false) cannot log in, refresh tokens, or access protected routes; check is_active on every protected request, login, and refresh, and revoke all active sessions when an account is disabled.
 - Uploads: images only, size-limited, content-checked, private Supabase Storage bucket, random names, accessed only through Express (server/) (streamed on read; never expose direct or signed Supabase Storage URLs to client/).
-- Public registration always creates BOOKER. First OWNER and ADMIN are seeded from env values (insert only if missing; never overwrite password, role, or is_active); additional OWNER accounts are created, disabled, or re-enabled by ADMIN only (re-enabling does not restore old sessions).
+- Public registration always creates BOOKER. First OWNER and ADMIN are seeded from env values (insert only if missing; never overwrite password, role, or is_active); additional OWNER accounts are created (together with their venue and default venue settings; 1 venue per owner in MVP), disabled, or re-enabled by ADMIN only (re-enabling does not restore old sessions).
 - OWNER and ADMIN cannot make online BOOKER bookings.
 - No passwords, tokens, or payment proofs in logs.
 

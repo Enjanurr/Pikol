@@ -14,8 +14,18 @@ export const ACTIVE_BLOCKING_STATUSES: readonly BookingStatus[] = [
   'COMPLETED',
 ];
 
+export interface VenueRecord {
+  id: string;
+  owner_id: string;
+  name: string;
+  location: string;
+  payment_instructions: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
 export interface VenueSettings {
-  id: number;
+  venue_id: string;
   timezone: string;
   open_time: string;
   close_time: string;
@@ -32,14 +42,21 @@ export interface VenueSettings {
   updated_at: Date;
 }
 
-export interface CourtRecord {
+export interface PublicCourtRecord {
   id: string;
+  venue_id: string;
+  venue_name?: string;
+  venue_location?: string;
   name: string;
   type: string;
   hourly_rate: number;
   is_active: boolean;
   sort_order: number;
   created_at: Date;
+}
+
+export interface CourtRecord extends PublicCourtRecord {
+  owner_id?: string;
 }
 
 export interface BookingRecord {

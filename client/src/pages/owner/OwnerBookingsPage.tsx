@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
 import {
   cancelBooking,
@@ -14,8 +15,10 @@ import {
   type OwnerBookingsResponse,
 } from '../../lib/booking-api';
 import {
+  fetchManagedVenues,
   fetchOwnerCourts,
   fetchOwnerSettings,
+  type ManagedVenue,
   type OwnerCourt,
   type VenueSettings,
 } from '../../lib/venue-api';
@@ -29,6 +32,10 @@ function formatHourLabel(hour: number): string {
 }
 
 export function OwnerBookingsPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
+  const [venues, setVenues] = useState<ManagedVenue[]>([]);
+  const [venueFilter, setVenueFilter] = useState('');
   const [courts, setCourts] = useState<OwnerCourt[]>([]);
   const [settings, setSettings] = useState<VenueSettings | null>(null);
   const [data, setData] = useState<OwnerBookingsResponse | null>(null);
@@ -71,10 +78,14 @@ export function OwnerBookingsPage() {
   const [blockSubmitting, setBlockSubmitting] = useState(false);
 
   const loadMeta = useCallback(async () => {
-    const [allCourts, venueSettings] = await Promise.all([
-      fetchOwnerCourts(),
-      fetchOwnerSettings(),
+    const [allCourts, venueSettings, managedVenues] = await Promise.all([
+      fetchOwnerCourts(venueFilter || undefined),
+      fetchOwnerSettings(venueFilter || undefined),
+      isAdmin ? fetchManagedVenues() : Promise.resolve([] as ManagedVenue[]),
     ]);
+    if (isAdmin) {
+      setVenues(managedVenues);
+    }
     setCourts(allCourts);
     setSettings(venueSettings);
 
@@ -83,21 +94,22 @@ export function OwnerBookingsPage() {
     const today = getTodayVenueDate(venueSettings.timezone);
     const openHour = parseHour(venueSettings.open_time);
 
-    setWalkInCourtId((prev) => prev || defaultCourt);
-    setBlockCourtId((prev) => prev || defaultCourt);
+    setWalkInCourtId((prev) => (activeCourts.some((c) => c.id === prev) ? prev : defaultCourt));
+    setBlockCourtId((prev) => (activeCourts.some((c) => c.id === prev) ? prev : defaultCourt));
     setWalkInDate((prev) => prev || today);
     setBlockDate((prev) => prev || today);
     setWalkInStartHour((prev) => (prev >= openHour ? prev : openHour));
     setWalkInEndHour((prev) => (prev > openHour ? prev : openHour + 1));
     setBlockStartHour((prev) => (prev >= openHour ? prev : openHour));
     setBlockEndHour((prev) => (prev > openHour ? prev : openHour + 1));
-  }, []);
+  }, [isAdmin, venueFilter]);
 
   const loadBookings = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const res = await fetchOwnerBookings({
+        venue_id: venueFilter || undefined,
         status: statusFilter || undefined,
         kind: kindFilter || undefined,
         court_id: courtFilter || undefined,
@@ -112,7 +124,7 @@ export function OwnerBookingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, kindFilter, courtFilter, dateFrom, dateTo, page]);
+  }, [venueFilter, statusFilter, kindFilter, courtFilter, dateFrom, dateTo, page]);
 
   useEffect(() => {
     void loadMeta().catch((err: unknown) => {
@@ -222,6 +234,7 @@ export function OwnerBookingsPage() {
   };
 
   const clearFilters = () => {
+    setVenueFilter('');
     setStatusFilter('');
     setKindFilter('');
     setCourtFilter('');
@@ -458,6 +471,28 @@ export function OwnerBookingsPage() {
       <div className="card wide-card section-card">
         <h2>All Bookings</h2>
         <div className="filter-bar">
+          {isAdmin && venues.length > 0 && (
+            <div className="field">
+              <label htmlFor="filter-venue">Venue</label>
+              <select
+                id="filter-venue"
+                value={venueFilter}
+                onChange={(e) => {
+                  setVenueFilter(e.target.value);
+                  setCourtFilter('');
+                  setPage(1);
+                }}
+              >
+                <option value="">All venues</option>
+                {venues.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                    {v.owner_is_active ? '' : ' (Disabled)'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="field">
             <label htmlFor="filter-status">Status</label>
             <select
@@ -554,6 +589,7 @@ export function OwnerBookingsPage() {
                 <thead>
                   <tr>
                     <th>Court</th>
+                    {isAdmin && <th>Venue</th>}
                     <th>Time</th>
                     <th>Kind</th>
                     <th>Details</th>
@@ -566,6 +602,7 @@ export function OwnerBookingsPage() {
                   {bookings.map((booking) => (
                     <tr key={booking.id}>
                       <td>{booking.court_name}</td>
+                      {isAdmin && <td>{booking.venue_name}</td>}
                       <td>{formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}</td>
                       <td>
                         <span className="badge">{booking.kind}</span>

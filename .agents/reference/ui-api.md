@@ -1,12 +1,23 @@
 # UI and API Spec
 
 ## Views
-- **Grid** (public): date picker; one column per active court from data; slot states open / held / booked / blocked. No other bookers' details. Scrolls horizontally on mobile.
-- **Booking confirm** (BOOKER): court, time, server price. Login as BOOKER required.
-- **Hold/status** (BOOKER): countdown from server expires_at, proof upload, then "awaiting review". Bookers see booking status only and cannot view proof files (no booker proof endpoint).
-- **My Bookings** (BOOKER): upcoming and past; cancel shown only when allowed.
-- **Owner** (OWNER, ADMIN): courts (add, edit, rate, deactivate), settings, bookings with filters, payment review queue, walk-in form, block form, no-show action.
-- **Admin** (ADMIN): all Owner views, plus owner account management (list, create, disable, and re-enable OWNER accounts).
+All authenticated views share the Pickle Court portal shell: sticky forest-green top bar with a notification-free profile area (initials avatar, name, email), collapsible evergreen left sidebar with icons, highlighted active item, and bottom-pinned `Logout`, page title with subtitle and primary action, and white cards. On mobile (`< 900px`), the sidebar collapses into a slide-over drawer. Only pages backed by existing Express endpoints are shown (no fake data, no dead buttons).
+
+- **Visitor** (public — top bar only, no sidebar): `Availability` (`/`), `Sign in` (`/login`), `Register` (`/register`). Date picker; one column per active court across all owners; slot states open / held / booked / blocked; zero booker/owner PII; scrolls horizontally on mobile.
+- **Booker** (`BOOKER` — sidebar: `Book a Court`, `My Bookings`, `Logout`):
+  - **Book a Court** (`/`): pick consecutive open hours on one court.
+  - **Booking confirm** (`/book`): court, venue time, server price.
+  - **Hold/status** (`/bookings/:id`): countdown from server `expires_at`, one-time proof upload, then `"awaiting review"` (status only; no proof file endpoint).
+  - **My Bookings** (`/my-bookings`): upcoming and past; cancel shown only when `can_cancel` is true.
+- **Owner** (`OWNER` — sidebar: `Dashboard`, `Bookings`, `My Venue`, `Courts`, `Payments`, `Settings`, `Logout`):
+  - **Dashboard** (`/owner/dashboard`): 4 real-data cards (`today's bookings`, `pending payment reviews`, `today's court occupancy`, `this month's booking value` labeled `"Booking value"`), `today's schedule`, `payment reviews waiting` (oldest first with link to review), and quick actions (`Add walk-in`, `Block slot`, `Manage courts`) — own venue only for `OWNER`, all venues for `ADMIN`.
+  - **Bookings** (`/owner/bookings`): filters, pagination, walk-in form, maintenance block form, cancel, no-show (own venue only).
+  - **My Venue** (`/owner/venue`): owner's single venue card (`name`, `location`, `payment_instructions`, court count, hourly rate range) with working buttons `Edit` (`/owner/settings`), `Courts` (`/owner/courts`), `Availability` (`/`), and `Bookings` (`/owner/bookings`). One venue per owner in MVP — no `Add Venue` or `Delete Venue`.
+  - **Courts** (`/owner/courts`): add, edit, rate, deactivate, reactivate (own venue only).
+  - **Payments** (`/owner/payments`): proof review queue, Express-streamed proof preview, approve, reject with required reason (own venue only).
+  - **Settings** (`/owner/settings`): edit own venue's hours, timezone, currency, cutoffs, hold/review timers, and proof-required toggle.
+- **Admin** (`ADMIN` — same 6 Owner sidebar pages across all venues with venue selector, plus `Users`, `Logout`):
+  - **Users** (`/admin/owners`): list, create (`OWNER` + venue + default settings), disable, and re-enable `OWNER` accounts.
 
 ## Architecture, Auth Transport & CSRF
 - Frontend is React + Vite + TypeScript (`client/`); backend is Express + TypeScript REST API (`server/`).
@@ -27,24 +38,30 @@ On conflict: show "slot just taken" and refresh the grid.
 | POST | /api/auth/refresh | Refresh cookie | rotates token; strict immediate reuse revocation with no grace window (401 + clear cookies); disabled user revokes sessions (401 + clear cookies) |
 | POST | /api/auth/logout | Refresh cookie (optional; Origin-checked) | revokes refresh family from refresh cookie (or falls back to verified access cookie `sid` if refresh cookie is absent), clears both cookies, always returns 204 (idempotent) |
 | GET | /api/auth/me | BOOKER, OWNER, ADMIN | returns only id, name, email, role; checks active session family and is_active |
-| GET | /api/courts | Public | active only |
-| GET | /api/availability?date= | Public | bad or out-of-window date; venue timezone |
-| POST | /api/bookings | BOOKER | 409 overlap; 422 rule break; inactive court; repeat idempotency_key (same court/times returns original booking with 200; different details returns 422); OWNER/ADMIN get 403 |
+| GET | /api/venues | Public | active venues (id, name, location); zero owner PII |
+| GET | /api/courts?venue_id= | Public | active only (optional venue_id filter); includes venue name/location, zero owner PII |
+| GET | /api/availability?venue_id=&date= | Public | bad or out-of-window date; evaluated in the selected venue's timezone and hours |
+| POST | /api/bookings | BOOKER | 409 overlap; 422 rule break; inactive court; evaluated against court's venue settings; repeat idempotency_key (same court/times returns original booking with 200; different details returns 422); OWNER/ADMIN get 403 |
 | GET | /api/bookings/mine | BOOKER | own rows only |
-| GET | /api/bookings/:id | BOOKER (own), OWNER, ADMIN | 404 for another booker's booking |
+| GET | /api/bookings/:id | BOOKER (own), OWNER (own venue), ADMIN | 404 for another booker's booking or another owner's venue; includes venue payment instructions |
 | POST | /api/bookings/:id/proof | BOOKER (own) | 410 expired; 409 already submitted (atomic, allowed once); file type and size; private Supabase Storage upload via Express only; 404 for another booker's booking |
-| POST | /api/bookings/:id/cancel | BOOKER (own), OWNER, ADMIN | cutoff (BOOKER only); already final (including overdue PENDING or ended CONFIRMED via DB time) |
-| GET, POST | /api/owner/courts | OWNER, ADMIN | duplicate name |
-| PATCH | /api/owner/courts/:id | OWNER, ADMIN | rate change keeps old prices; deactivate lists future bookings |
-| GET, PATCH | /api/owner/settings | OWNER, ADMIN | invalid hours; non-whole-hour UTC offset timezone rejected (422); existing bookings unaffected |
-| GET | /api/owner/bookings | OWNER, ADMIN | pagination, filters |
-| POST | /api/owner/walk-ins | OWNER, ADMIN | 409 overlap; may book current hour (including after NO_SHOW) |
-| POST | /api/owner/blocks | OWNER, ADMIN | 409 overlap |
-| GET | /api/owner/bookings/:id/proof | OWNER, ADMIN | streamed exclusively through Express from private Supabase Storage (`Cache-Control: private, no-store`; `X-Content-Type-Options: nosniff`); never expose direct or signed Supabase Storage URLs to `client/`; no booker proof endpoint (BOOKER gets 403) |
-| POST | /api/owner/bookings/:id/approve | OWNER, ADMIN | 410 expired; not PENDING |
-| POST | /api/owner/bookings/:id/reject | OWNER, ADMIN | reason required |
-| POST | /api/owner/bookings/:id/no-show | OWNER, ADMIN | before grace; wrong status; frees slot (walk-in may book current hour) |
-| GET, POST | /api/admin/owners | ADMIN | duplicate email; creates OWNER role only; OWNER/BOOKER get 403 |
+| POST | /api/bookings/:id/cancel | BOOKER (own), OWNER (own venue), ADMIN | cutoff (BOOKER only, per venue); already final (including overdue PENDING or ended CONFIRMED via DB time); 404 for another owner's venue |
+| GET, PATCH | /api/owner/venue | OWNER (own venue), ADMIN (?venue_id=) | ownership derived from logged-in user (never client owner_id/venue_id); updates name, location, payment_instructions |
+| GET | /api/owner/venues | OWNER (own venue only), ADMIN (all) | lists managed venues |
+| PATCH | /api/owner/venues/:id | OWNER (own only), ADMIN (all) | 404 on another owner's venue |
+| GET, POST | /api/owner/courts | OWNER (own venue), ADMIN (all / ?venue_id=) | duplicate name per venue (409); OWNER always derives venue from logged-in user |
+| PATCH | /api/owner/courts/:id | OWNER (own venue), ADMIN (all) | rate change keeps old prices; deactivate lists future bookings; 404 for another owner's court |
+| GET, PATCH | /api/owner/settings | OWNER (own venue), ADMIN (all / ?venue_id=) | per-venue settings; invalid hours or non-whole-hour timezone rejected (422); existing bookings unaffected |
+| GET, PATCH | /api/owner/venues/:id/settings | OWNER (own only), ADMIN (all) | 404 on another owner's venue |
+| GET | /api/owner/dashboard | OWNER (own venue), ADMIN (all / ?venue_id=) | DB-calculated in venue timezone; today's bookings (excl. blocks/overdue), pending reviews (oldest first), occupancy (0% if 0 available), monthly booking value (CONFIRMED+COMPLETED), today's schedule; BOOKER gets 403, guest gets 401 |
+| GET | /api/owner/bookings | OWNER (own venue), ADMIN (all / ?venue_id=) | pagination, filters (status, kind, court_id, date_from, date_to) |
+| POST | /api/owner/walk-ins | OWNER (own venue), ADMIN (all) | 409 overlap; may book current hour (including after NO_SHOW); 404 for another owner's court |
+| POST | /api/owner/blocks | OWNER (own venue), ADMIN (all) | 409 overlap; 404 for another owner's court |
+| GET | /api/owner/bookings/:id/proof | OWNER (own venue), ADMIN (all) | streamed exclusively through Express from private Supabase Storage (`Cache-Control: private, no-store`; `X-Content-Type-Options: nosniff`); never expose direct or signed Supabase Storage URLs to `client/`; no booker proof endpoint (BOOKER gets 403); 404 for another owner's venue |
+| POST | /api/owner/bookings/:id/approve | OWNER (own venue), ADMIN (all) | 410 expired; not PENDING; 404 for another owner's venue |
+| POST | /api/owner/bookings/:id/reject | OWNER (own venue), ADMIN (all) | reason required; 404 for another owner's venue |
+| POST | /api/owner/bookings/:id/no-show | OWNER (own venue), ADMIN (all) | before grace (per venue); wrong status; frees slot (walk-in may book current hour); 404 for another owner's venue |
+| GET, POST | /api/admin/owners | ADMIN | duplicate email; creates OWNER role **together with their venue and default venue_settings** atomically; OWNER/BOOKER get 403 |
 | PATCH | /api/admin/owners/:id | ADMIN | disable/re-enable (is_active); disabling revokes all active sessions; re-enabling does not restore old sessions; target must be OWNER |
 | POST | /api/jobs/sweep | Scheduler secret | safe to repeat; server-to-server (no cookies); idempotent catch-up safe across server sleep or restart |
 

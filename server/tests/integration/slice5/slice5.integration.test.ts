@@ -146,13 +146,27 @@ describe('Slice 5 Owner Operations & Admin Owner-Account Management (real Postgr
         ),
     );
 
+    await pool.query(
+      'DROP TABLE IF EXISTS public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
+    );
     const slice1Raw = await readFile(
       resolve(__dirname, '../../../db/migrations/0002_slice1_bookings.sql'),
       'utf8',
     );
-    const [upSql, downSql] = slice1Raw.split('-- Down Migration');
-    await pool.query(downSql);
+    const [upSql] = slice1Raw.split('-- Down Migration');
     await pool.query(upSql);
+
+    const slice6Raw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0003_court_owner_scoping.sql'),
+      'utf8',
+    );
+    await pool.query(slice6Raw.split('-- Down Migration')[0]);
+
+    const multiOwnerRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0004_multi_owner_venues.sql'),
+      'utf8',
+    );
+    await pool.query(multiOwnerRaw.split('-- Down Migration')[0]);
 
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     tomorrowDate = addDaysToDateString(
@@ -164,10 +178,10 @@ describe('Slice 5 Owner Operations & Admin Owner-Account Management (real Postgr
   beforeEach(async () => {
     app = createApp({ pool, config, disableRateLimit: true });
     await pool.query(
-      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
+      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.venues, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
     );
-    await seedVenueAndCourts(pool);
     await seedInitialAccounts(pool, { DATABASE_URL: config.databaseUrl, ...SEED_ENV });
+    await seedVenueAndCourts(pool);
   });
 
   afterAll(async () => {
@@ -426,7 +440,7 @@ describe('Slice 5 Owner Operations & Admin Owner-Account Management (real Postgr
 
     // Widen venue hours to 00:00..23:00 and compute current hour in UTC (safe across any wall clock)
     await pool.query(
-      `UPDATE public.venue_settings SET timezone = 'UTC', open_time = '00:00:00', close_time = '23:00:00' WHERE id = 1`,
+      `UPDATE public.venue_settings SET timezone = 'UTC', open_time = '00:00:00', close_time = '23:00:00'`,
     );
     const nowRes = await pool.query<{ hour_floor: Date; elapsed_min: number }>(
       `SELECT
@@ -491,7 +505,7 @@ describe('Slice 5 Owner Operations & Admin Owner-Account Management (real Postgr
       .expect(409);
 
     // Before grace period ends -> 422
-    await pool.query(`UPDATE public.venue_settings SET no_show_grace_min = $1 WHERE id = 1`, [
+    await pool.query(`UPDATE public.venue_settings SET no_show_grace_min = $1`, [
       elapsedMin + 10,
     ]);
     await request(app)
@@ -502,7 +516,7 @@ describe('Slice 5 Owner Operations & Admin Owner-Account Management (real Postgr
       .expect(422);
 
     // At/after grace period -> 200 NO_SHOW
-    await pool.query(`UPDATE public.venue_settings SET no_show_grace_min = 0 WHERE id = 1`);
+    await pool.query(`UPDATE public.venue_settings SET no_show_grace_min = 0`);
     const nsRes = await request(app)
       .post(`/api/owner/bookings/${onlineId}/no-show`)
       .set('Origin', APP_ORIGIN)
@@ -593,6 +607,8 @@ describe('Slice 5 Owner Operations & Admin Owner-Account Management (real Postgr
         email: 'Owner2@Example.com',
         password: 'second-owner-password',
         phone: '09170001111',
+        venue_name: 'Riverside Pickleball',
+        venue_location: 'Quezon City',
         role: 'ADMIN',
       })
       .expect(201);
@@ -611,6 +627,7 @@ describe('Slice 5 Owner Operations & Admin Owner-Account Management (real Postgr
         name: 'Dup Owner',
         email: 'owner2@example.com',
         password: 'another-password-1',
+        venue_name: 'Dup Venue',
       })
       .expect(409);
 

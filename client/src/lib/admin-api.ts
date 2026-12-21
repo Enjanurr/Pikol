@@ -7,6 +7,9 @@ export interface OwnerAccount {
   phone: string | null;
   role: 'OWNER';
   is_active: boolean;
+  venue_id: string | null;
+  venue_name: string | null;
+  venue_location: string | null;
   created_at: string;
 }
 
@@ -36,6 +39,9 @@ export async function createAdminOwner(payload: {
   email: string;
   password: string;
   phone?: string | null;
+  venue_name: string;
+  venue_location?: string;
+  payment_instructions?: string | null;
 }): Promise<OwnerAccount> {
   const res = await apiFetch('/api/admin/owners', {
     method: 'POST',

@@ -16,7 +16,7 @@ import type { VenueSettings } from '../../src/modules/bookings/types.js';
 
 function defaultSettings(overrides: Partial<VenueSettings> = {}): VenueSettings {
   return {
-    id: 1,
+    venue_id: '00000000-0000-4000-8000-000000000001',
     timezone: 'Asia/Manila',
     open_time: '06:00:00',
     close_time: '22:00:00',

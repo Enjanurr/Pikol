@@ -58,3 +58,20 @@
   - Ended confirmed bookings become COMPLETED; the sweep job is idempotent and safe across server sleep or restart.
   - ADMIN can create, disable, and re-enable OWNER accounts; disabling revokes all active sessions so disabled OWNER can no longer log in, refresh, or access protected routes; re-enabling does not restore old sessions.
   - OWNER gets 403 on ADMIN-only owner-account management routes.
+
+## Slice 6: Per-owner court & booking scoping and Admin-only venue settings
+- Goal: Add `courts.owner_id` (`0003_court_owner_scoping.sql`), isolate every `OWNER` strictly to their own courts and those courts' bookings/payments/operations, keep all active courts visible on `/`, and restrict `PATCH /api/owner/settings` to `ADMIN`.
+- Depends on: Slice 5.
+- Done when:
+  - `OWNER` sees/manages only their own courts and bookings (`404` on another owner's court or booking); `ADMIN` manages all.
+  - Public `/api/courts` and `/api/availability` show all active courts across all owners with zero PII.
+  - `PATCH /api/owner/settings` returns `403` for `OWNER` and `200` for `ADMIN` (`GET` remains readable by both).
+
+## Multi-Owner Venues (`.agents/plans/multi-owner.md` — blocks Dashboard & UI Redesign)
+- Goal: Add `public.venues` (`owner_id` UNIQUE, `name`, `location`, `payment_instructions`; 1 venue per owner in MVP), move courts to `courts.venue_id`, make `venue_settings` per venue (`venue_id` PK), migrate existing courts & settings to the seeded owner's venue with zero data loss, keep per-court overlap constraint, seed 2 demo owners with their own venues, and allow `ADMIN` to create owner accounts with their venue.
+- Depends on: Slice 6.
+- Done when:
+  - Migration `0004_multi_owner_venues.sql` moves existing courts and settings to the seeded owner's venue with zero data loss; `0001`–`0003` untouched; RLS enabled with 0 policies on all tables including `venues`.
+  - Ownership is derived strictly from the logged-in user (never client `owner_id`/`venue_id`).
+  - Every management endpoint is tested: `OWNER A` gets `404` on `OWNER B`'s record, `BOOKER` gets `403`, Guest gets `401`, and `ADMIN` succeeds on all venues.
+  - Per-venue settings (timezone, hours, cutoffs, payment instructions) and duplicate court names across venues work independently.

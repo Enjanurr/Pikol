@@ -164,13 +164,27 @@ describe('Slice 3 Booker Booking, Hold Expiry, Proof Upload & My Bookings (real 
         ),
     );
 
+    await pool.query(
+      'DROP TABLE IF EXISTS public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
+    );
     const slice1Raw = await readFile(
       resolve(__dirname, '../../../db/migrations/0002_slice1_bookings.sql'),
       'utf8',
     );
-    const [upSql, downSql] = slice1Raw.split('-- Down Migration');
-    await pool.query(downSql);
+    const [upSql] = slice1Raw.split('-- Down Migration');
     await pool.query(upSql);
+
+    const slice6Raw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0003_court_owner_scoping.sql'),
+      'utf8',
+    );
+    await pool.query(slice6Raw.split('-- Down Migration')[0]);
+
+    const multiOwnerRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0004_multi_owner_venues.sql'),
+      'utf8',
+    );
+    await pool.query(multiOwnerRaw.split('-- Down Migration')[0]);
 
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     tomorrowDate = addDaysToDateString(
@@ -183,10 +197,10 @@ describe('Slice 3 Booker Booking, Hold Expiry, Proof Upload & My Bookings (real 
     memStorage = createMemoryProofStorage();
     app = createApp({ pool, config, proofStorage: memStorage.storage, disableRateLimit: true });
     await pool.query(
-      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
+      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.venues, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
     );
-    await seedVenueAndCourts(pool);
     await seedInitialAccounts(pool, { DATABASE_URL: config.databaseUrl, ...SEED_ENV });
+    await seedVenueAndCourts(pool);
   });
 
   afterAll(async () => {

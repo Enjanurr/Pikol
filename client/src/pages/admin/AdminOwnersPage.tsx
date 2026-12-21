@@ -18,6 +18,9 @@ export function AdminOwnersPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
+  const [venueName, setVenueName] = useState('');
+  const [venueLocation, setVenueLocation] = useState('');
+  const [paymentInstructions, setPaymentInstructions] = useState('');
   const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -49,12 +52,18 @@ export function AdminOwnersPage() {
         email: email.trim(),
         password,
         phone: phone.trim() || null,
+        venue_name: venueName.trim(),
+        venue_location: venueLocation.trim(),
+        payment_instructions: paymentInstructions.trim() || null,
       });
       setName('');
       setEmail('');
       setPassword('');
       setPhone('');
-      setActionNotice(`Created OWNER account for ${created.email}.`);
+      setVenueName('');
+      setVenueLocation('');
+      setPaymentInstructions('');
+      setActionNotice(`Created OWNER account for ${created.email} with venue "${created.venue_name}".`);
       await load();
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Unable to create owner account.');
@@ -164,6 +173,45 @@ export function AdminOwnersPage() {
               disabled={creating}
             />
           </div>
+          <div className="field">
+            <label htmlFor="owner-venue-name">Venue name</label>
+            <input
+              id="owner-venue-name"
+              type="text"
+              maxLength={120}
+              value={venueName}
+              onChange={(e) => setVenueName(e.target.value)}
+              disabled={creating}
+              required
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="owner-venue-location">
+              Venue location <span className="optional">(optional)</span>
+            </label>
+            <input
+              id="owner-venue-location"
+              type="text"
+              maxLength={200}
+              value={venueLocation}
+              onChange={(e) => setVenueLocation(e.target.value)}
+              disabled={creating}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="owner-payment-instructions">
+              Payment instructions <span className="optional">(optional)</span>
+            </label>
+            <input
+              id="owner-payment-instructions"
+              type="text"
+              maxLength={1000}
+              value={paymentInstructions}
+              onChange={(e) => setPaymentInstructions(e.target.value)}
+              disabled={creating}
+              placeholder="e.g. GCash 0917-xxx-xxxx"
+            />
+          </div>
           <div className="field field-action">
             <button type="submit" className="btn btn-primary" disabled={creating}>
               {creating ? 'Creating...' : 'Create owner'}
@@ -185,6 +233,7 @@ export function AdminOwnersPage() {
                 <tr>
                   <th>Name</th>
                   <th>Email</th>
+                  <th>Venue</th>
                   <th>Phone</th>
                   <th>Status</th>
                   <th>Created</th>
@@ -196,6 +245,12 @@ export function AdminOwnersPage() {
                   <tr key={owner.id} className={owner.is_active ? undefined : 'row-inactive'}>
                     <td>{owner.name}</td>
                     <td>{owner.email}</td>
+                    <td>
+                      <div>{owner.venue_name ?? '—'}</div>
+                      {owner.venue_location && (
+                        <div className="field-hint">{owner.venue_location}</div>
+                      )}
+                    </td>
                     <td>{owner.phone ?? '—'}</td>
                     <td>
                       <span

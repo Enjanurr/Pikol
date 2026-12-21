@@ -204,13 +204,27 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
         ),
     );
 
+    await pool.query(
+      'DROP TABLE IF EXISTS public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
+    );
     const slice1Raw = await readFile(
       resolve(__dirname, '../../../db/migrations/0002_slice1_bookings.sql'),
       'utf8',
     );
-    const [upSql, downSql] = slice1Raw.split('-- Down Migration');
-    await pool.query(downSql);
+    const [upSql] = slice1Raw.split('-- Down Migration');
     await pool.query(upSql);
+
+    const slice6Raw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0003_court_owner_scoping.sql'),
+      'utf8',
+    );
+    await pool.query(slice6Raw.split('-- Down Migration')[0]);
+
+    const multiOwnerRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0004_multi_owner_venues.sql'),
+      'utf8',
+    );
+    await pool.query(multiOwnerRaw.split('-- Down Migration')[0]);
 
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     tomorrowDate = addDaysToDateString(
@@ -223,10 +237,10 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
     memStorage = createMemoryProofStorage();
     app = createApp({ pool, config, proofStorage: memStorage.storage, disableRateLimit: true });
     await pool.query(
-      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
+      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.venues, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
     );
-    await seedVenueAndCourts(pool);
     await seedInitialAccounts(pool, { DATABASE_URL: config.databaseUrl, ...SEED_ENV });
+    await seedVenueAndCourts(pool);
   });
 
   afterAll(async () => {
@@ -436,7 +450,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
     // Race 2: parallel approve vs booker cancel (cutoff high so booker can cancel PENDING but not CONFIRMED)
     const race2Id = await createPendingBooking(bookerA.cookie, courtId, 12);
     await uploadProof(bookerA.cookie, race2Id, 'Ref #race2');
-    await pool.query(`UPDATE public.venue_settings SET cancel_cutoff_hours = 9999 WHERE id = 1`);
+    await pool.query(`UPDATE public.venue_settings SET cancel_cutoff_hours = 9999`);
 
     const [cApprove, cCancel] = await Promise.all([
       request(app)
@@ -514,7 +528,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
 
     // Just before cutoff -> BOOKER can cancel CONFIRMED and slot reopens
     await pool.query(
-      `UPDATE public.venue_settings SET cancel_cutoff_hours = $1 WHERE id = 1`,
+      `UPDATE public.venue_settings SET cancel_cutoff_hours = $1`,
       [floorHours],
     );
     const okCancel = await request(app)
@@ -544,7 +558,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
       .expect(200);
 
     await pool.query(
-      `UPDATE public.venue_settings SET cancel_cutoff_hours = $1 WHERE id = 1`,
+      `UPDATE public.venue_settings SET cancel_cutoff_hours = $1`,
       [floorHours + 1],
     );
     const detailAfterCutoff = await request(app)

@@ -4,6 +4,7 @@ pickle-court/
   .gitignore          recursive ignore for node_modules, dist, .env
   eslint.config.mjs   ESLint 9 flat config for client/ and server/
   package.json        npm workspaces + concurrently dev runner
+  README.md           quickstart, env setup, and AI agent handoff guide
   PRD.md
   AGENTS.md
   WBS.md
@@ -11,7 +12,8 @@ pickle-court/
   LOG.md
   .agents/
     reference/        schema.md, ui-api.md, user-flows.md
-    plans/            phase-1-auth.md, slice-1.md ... slice-5.md
+    plans/            phase-1-auth.md, slice-1.md ... slice-6.md,
+                      multi-owner.md, dashboard.md, ui-redesign.md
     skills/           grill-me, piv-slice
   client/             React + Vite + TypeScript (no Supabase keys or DB URL)
     vite.config.ts    dev proxy /api -> Express (same-origin in dev)
@@ -43,25 +45,30 @@ pickle-court/
       migrate.ts      TLS-aware node-pg-migrate runner (also locks pgmigrations RLS)
       migrations/     0001_phase1_auth.sql (users, refresh_tokens, RLS),
                       0002_slice1_bookings.sql (btree_gist, venue_settings,
-                      courts, bookings, exclusion constraint, RLS)
-      seed/           index.ts (insert-only OWNER/ADMIN, venue_settings, 3 courts)
+                      courts, bookings, exclusion constraint, RLS),
+                      0003_court_owner_scoping.sql (courts.owner_id FK + idx),
+                      0004_multi_owner_venues.sql (venues, courts.venue_id,
+                      per-venue venue_settings, RLS)
+      seed/           index.ts (insert-only 2 demo owners with venues,
+                      ADMIN, per-venue settings, default courts)
     src/
       app.ts          Express app setup, cookie/CSRF/JSON middleware,
                       /api/health, /api/auth, /api/courts, /api/availability,
                       /api/bookings, /api/jobs, /api/owner/*, /api/admin/*
       server.ts       HTTP entrypoint, startup catch-up sweep, shutdown
-      routes/         auth.ts (/api/auth/*), public.ts (/api/courts,
-                      /api/availability), bookings.ts (/api/bookings/*),
+      routes/         auth.ts (/api/auth/*), public.ts (/api/venues,
+                      /api/courts, /api/availability), bookings.ts (/api/bookings/*),
                       jobs.ts (/api/jobs/sweep), owner.ts (/api/owner/*),
                       admin.ts (/api/admin/*)
       modules/
         auth/         types, password, tokens, cookies, validation,
                       csrf, rate-limit, sessions, guards, service [P1]
         owners/       validation.ts, service.ts
-                      (create/disable/re-enable OWNER)       [S5]
+                      (create/disable/re-enable OWNER + venue) [S5, MO]
+        venues/       validation.ts, service.ts [MO]
         courts/       validation.ts, service.ts (CRUD, deactivate warn,
                       reactivate)                            [S2]
-        settings/     validation.ts, service.ts (singleton)  [S2]
+        settings/     validation.ts, service.ts (per-venue)  [S2, MO]
         availability/ service.ts (venue tz grid, zero PII)   [S2]
         bookings/     types.ts, rules.ts, validation.ts, service.ts
                       (online, walk-in, block, cancel, approve, reject,
@@ -79,6 +86,8 @@ pickle-court/
                       slice2/slice2.integration.test.ts,
                       slice3/slice3.integration.test.ts,
                       slice4/slice4.integration.test.ts,
-                      slice5/slice5.integration.test.ts (pickle_test)
+                      slice5/slice5.integration.test.ts,
+                      slice6/slice6.integration.test.ts,
+                      multi-owner/multi-owner.integration.test.ts (pickle_test)
   tests/
     e2e/

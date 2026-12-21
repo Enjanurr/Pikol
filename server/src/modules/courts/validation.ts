@@ -18,6 +18,7 @@ export const createCourtSchema = z.object({
     .int('Hourly rate must be a whole number.')
     .min(0, 'Hourly rate cannot be negative.'),
   sort_order: z.number().int('Sort order must be a whole number.').default(0),
+  venue_id: z.string().uuid('Invalid venue_id.').optional(),
 });
 
 export const patchCourtSchema = z

@@ -60,6 +60,7 @@ export const ownerBookingsQuerySchema = z
       .transform((val) => val === 'true')
       .optional(),
     court_id: z.string().uuid('Invalid court_id.').optional(),
+    venue_id: z.string().uuid('Invalid venue_id.').optional(),
     kind: z.enum(['ONLINE', 'WALK_IN', 'BLOCK']).optional(),
     date_from: venueDateParamSchema.optional(),
     date_to: venueDateParamSchema.optional(),

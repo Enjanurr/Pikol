@@ -11,6 +11,9 @@ export type BookingStatus =
 
 export interface SafeBookingView {
   id: string;
+  venue_id: string;
+  venue_name: string;
+  venue_location: string;
   court_id: string;
   court_name: string;
   court_type: string;
@@ -26,6 +29,10 @@ export interface SafeBookingView {
   rejection_reason: string | null;
   can_cancel: boolean;
   created_at: string;
+  timezone: string;
+  currency: string;
+  cancel_cutoff_hours: number;
+  payment_instructions?: string | null;
 }
 
 export interface OwnerBookingView extends SafeBookingView {
@@ -153,6 +160,7 @@ export async function fetchOwnerBookings(params?: {
   status?: BookingStatus;
   proof_submitted?: boolean;
   court_id?: string;
+  venue_id?: string;
   kind?: BookingKind;
   date_from?: string;
   date_to?: string;
@@ -165,6 +173,7 @@ export async function fetchOwnerBookings(params?: {
     search.set('proof_submitted', String(params.proof_submitted));
   }
   if (params?.court_id) search.set('court_id', params.court_id);
+  if (params?.venue_id) search.set('venue_id', params.venue_id);
   if (params?.kind) search.set('kind', params.kind);
   if (params?.date_from) search.set('date_from', params.date_from);
   if (params?.date_to) search.set('date_to', params.date_to);

@@ -9,7 +9,7 @@ import {
 import { createOwnerSchema, patchOwnerSchema } from '../../src/modules/owners/validation.js';
 
 const BASE_SETTINGS: VenueSettings = {
-  id: 1,
+  venue_id: '00000000-0000-4000-8000-000000000001',
   timezone: 'Asia/Manila',
   open_time: '06:00:00',
   close_time: '22:00:00',
@@ -161,6 +161,8 @@ describe('Slice 5 staff slot rules, no-show grace & schemas', () => {
       email: '  CoOwner@Example.COM ',
       password: 'strong-password-1',
       phone: '',
+      venue_name: '  Eastside Courts  ',
+      venue_location: '  Makati  ',
       role: 'ADMIN',
       is_active: false,
     });
@@ -169,6 +171,9 @@ describe('Slice 5 staff slot rules, no-show grace & schemas', () => {
       email: 'coowner@example.com',
       password: 'strong-password-1',
       phone: null,
+      venue_name: 'Eastside Courts',
+      venue_location: 'Makati',
+      payment_instructions: null,
     });
     expect(patchOwnerSchema.safeParse({ is_active: false }).success).toBe(true);
     expect(patchOwnerSchema.safeParse({ is_active: 'false' }).success).toBe(false);
