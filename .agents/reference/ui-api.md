@@ -13,7 +13,7 @@
 - Browser and API appear same-origin: Vite dev proxy (`/api` -> Express) in development; reverse proxy or rewrite in production. No CORS needed.
 - No Supabase keys, storage credentials, or DB URLs in `client/`. Payment proofs are stored in a private Supabase Storage bucket accessed only through Express.
 - Tokens live only in HttpOnly, SameSite=Lax cookies (Secure in production; access path `/`, refresh path `/api/auth`). No tokens in response bodies or Web Storage. Auth responses set `Cache-Control: no-store`.
-- All browser state-changing `/api/*` requests (including register, login, refresh, logout, and cookie-authenticated writes) require an exact Origin match against `APP_ORIGIN` (and JSON content type on JSON writes); foreign Origin returns 403. Only server-to-server `POST /api/jobs/sweep` (scheduler secret, no cookies) is exempt.
+- All browser state-changing `/api/*` requests (including register, login, refresh, logout, and cookie-authenticated writes) require an exact Origin match against `APP_ORIGIN` (and JSON content type on JSON writes); missing, `"null"`, or foreign Origin returns 403 (no Referer fallback). Only server-to-server `POST /api/jobs/sweep` (scheduler secret, no cookies) is exempt.
 
 ## Flow
 Pick slots > log in (BOOKER) > confirm > hold created > upload proof > owner/admin reviews > confirmed.
@@ -22,10 +22,10 @@ On conflict: show "slot just taken" and refresh the grid.
 ## Endpoints
 | Method | Path | Access | Main edge cases |
 |---|---|---|---|
-| POST | /api/auth/register | Public | duplicate email (409); role field ignored; always creates BOOKER; sets HttpOnly cookies |
-| POST | /api/auth/login | Public | rate limit; generic 401 (dummy hash on unknown email); disabled user (is_active = false) rejected; sets HttpOnly cookies |
-| POST | /api/auth/refresh | Refresh cookie | rotates token; reuse revokes family (401 + clear cookies); disabled user revokes sessions (401 + clear cookies) |
-| POST | /api/auth/logout | Refresh cookie (optional; Origin-checked) | revokes refresh family if present, clears both cookies, always returns 204 (idempotent) |
+| POST | /api/auth/register | Public | duplicate email (409); optional phone; role field ignored; always creates BOOKER; sets HttpOnly cookies |
+| POST | /api/auth/login | Public | rate limit (per-IP + IP/email); generic 401 (dummy hash on unknown email); disabled user (is_active = false) rejected; sets HttpOnly cookies |
+| POST | /api/auth/refresh | Refresh cookie | rotates token; strict immediate reuse revocation with no grace window (401 + clear cookies); disabled user revokes sessions (401 + clear cookies) |
+| POST | /api/auth/logout | Refresh cookie (optional; Origin-checked) | revokes refresh family from refresh cookie (or falls back to verified access cookie `sid` if refresh cookie is absent), clears both cookies, always returns 204 (idempotent) |
 | GET | /api/auth/me | BOOKER, OWNER, ADMIN | returns only id, name, email, role; checks active session family and is_active |
 | GET | /api/courts | Public | active only |
 | GET | /api/availability?date= | Public | bad or out-of-window date; venue timezone |

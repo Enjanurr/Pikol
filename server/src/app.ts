@@ -1,0 +1,85 @@
+import cookieParser from 'cookie-parser';
+import express, { type ErrorRequestHandler, type Express } from 'express';
+import type { Pool } from 'pg';
+import type { RuntimeConfig } from './lib/env.js';
+import { createCsrfMiddleware } from './modules/auth/csrf.js';
+import { requireAuth } from './modules/auth/guards.js';
+import { createAuthRouter } from './routes/auth.js';
+
+export interface CreateAppOptions {
+  pool: Pool;
+  config: RuntimeConfig;
+  disableRateLimit?: boolean;
+}
+
+export function createApp(options: CreateAppOptions): Express {
+  const app = express();
+
+  app.set('trust proxy', options.config.trustProxy);
+  app.disable('x-powered-by');
+
+  app.use(cookieParser());
+  app.use(createCsrfMiddleware(options.config.appOrigin));
+  app.use(express.json({ limit: '16kb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.use(
+    '/api/auth',
+    createAuthRouter({
+      pool: options.pool,
+      config: options.config,
+      disableRateLimit: options.disableRateLimit,
+    }),
+  );
+
+  // Guard test routes for Phase 1 role enforcement.
+  app.get(
+    '/api/owner/ping',
+    requireAuth(['OWNER', 'ADMIN'], { pool: options.pool, config: options.config }),
+    (_req, res) => {
+      res.json({ ok: true, scope: 'owner' });
+    },
+  );
+
+  app.get(
+    '/api/admin/ping',
+    requireAuth(['ADMIN'], { pool: options.pool, config: options.config }),
+    (_req, res) => {
+      res.json({ ok: true, scope: 'admin' });
+    },
+  );
+
+  const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+    if (
+      typeof err === 'object' &&
+      err !== null &&
+      'type' in err &&
+      (err as { type?: unknown }).type === 'entity.parse.failed'
+    ) {
+      res.status(400).json({ error: 'Invalid JSON body.' });
+      return;
+    }
+
+    if (
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      (err as { status?: unknown }).status === 413
+    ) {
+      res.status(413).json({ error: 'Request body is too large.' });
+      return;
+    }
+
+    // Never log request bodies, passwords, tokens, or payment proofs.
+    const message = err instanceof Error ? err.message : 'Unexpected server error';
+    console.error(`[server-error] ${message}`);
+    res.status(500).json({ error: 'Internal server error.' });
+  };
+
+  app.use(errorHandler);
+
+  return app;
+}

@@ -1,8 +1,8 @@
 # Work Breakdown
 
 ## Phase 1: Authentication and role guards
-- Goal: confirm remaining library choices, scaffold client/ (React + Vite + TypeScript with /api dev proxy) and server/ (Express + TypeScript + Supabase PostgreSQL), fill Core Commands in AGENTS.md, and build custom JWT auth (no Supabase Auth) with three roles (BOOKER, OWNER, ADMIN), HttpOnly/SameSite=Lax/Secure cookies + Origin CSRF checks, refresh rotation with reuse revocation, register, login, refresh, logout, me, Express allowed-roles + is_active guard, RLS blocking public Data API access on auth tables, and insert-only env seed for first OWNER and ADMIN.
-- Depends on: confirmed library choices.
+- Goal: scaffold client/ (React + Vite + TypeScript with /api dev proxy) and server/ (Express + TypeScript + Supabase PostgreSQL), fill Core Commands in AGENTS.md, and build custom JWT auth (no Supabase Auth) with three roles (BOOKER, OWNER, ADMIN), HttpOnly/SameSite=Lax/Secure cookies + Origin CSRF checks, refresh rotation with reuse revocation, register, login, refresh, logout, me, Express allowed-roles + is_active guard, RLS blocking public Data API access on auth tables, and insert-only env seed for first OWNER and ADMIN.
+- Depends on: confirmed library stack (pg, node-pg-migrate, jose, @node-rs/argon2, zod, Vitest, Supertest, Playwright) and Phase 1 auth decisions.
 - Done when:
   - Public registration always creates BOOKER and ignores any client role field.
   - First OWNER and ADMIN are seeded from env values (OWNER_EMAIL/OWNER_PASSWORD, ADMIN_EMAIL/ADMIN_PASSWORD) only if missing; re-seeding never overwrites password, role, or is_active.

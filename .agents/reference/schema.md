@@ -7,7 +7,7 @@
 - Auth uses custom `users` and `refresh_tokens` tables; do NOT use Supabase Auth.
 
 ## Entities
-**users**: id, name, email (unique, case-insensitive), phone, password_hash (Argon2id), role (BOOKER | OWNER | ADMIN; default BOOKER), is_active (boolean, default true), created_at
+**users**: id, name, email (unique, case-insensitive), phone (nullable; optional on public registration, null for env-seeded OWNER/ADMIN), password_hash (Argon2id), role (BOOKER | OWNER | ADMIN; default BOOKER), is_active (boolean, default true), created_at
 - Disabled users (is_active = false) cannot log in, refresh tokens, or access protected endpoints. Disabling revokes all active refresh_tokens (revoke_reason = DISABLED); re-enabling does not restore old sessions.
 
 **refresh_tokens**: id (jti), user_id (FK -> users.id), family_id, token_hash (unique, SHA-256), expires_at, created_at, revoked_at (nullable), revoke_reason (ROTATED | LOGOUT | REUSE | DISABLED, nullable), replaced_by_id (nullable FK -> refresh_tokens.id)
@@ -43,7 +43,7 @@ Blocks live in bookings (kind = BLOCK) instead of a blocked_slots table, so one 
 4. ONLINE kind requires user_id; WALK_IN requires guest_name and created_by; BLOCK requires note, created_by, and zero price.
 5. total_price >= 0.
 6. Indexes: (court_id, start_at), (user_id, start_at), expires_at for PENDING, partial unique (user_id, idempotency_key) WHERE user_id IS NOT NULL AND idempotency_key IS NOT NULL, refresh_tokens(user_id, family_id).
-7. Public Data API lockdown: enable RLS with no public policies on every app table (`users`, `refresh_tokens`, `courts`, `venue_settings`, `bookings`) in SQL migrations, blocking public Supabase Data API access regardless of project defaults. Express connects with a privileged server-side Postgres role (bypassing RLS), while enabling RLS with no public policies (and revoking `anon`/`authenticated` table grants where those roles exist) blocks all Supabase Data API access; tests verify `pg_class.relrowsecurity = true`, zero rows in `pg_policies`, and access denial for a non-bypass role.
+7. Public Data API lockdown: enable RLS with no public policies on every app table (`users`, `refresh_tokens`, `courts`, `venue_settings`, `bookings`) in SQL migrations, blocking public Supabase Data API access regardless of project defaults. Express connects with a privileged server-side Postgres role (bypassing RLS), while enabling RLS with no public policies (and conditionally revoking `anon`/`authenticated` table grants inside `IF EXISTS (SELECT 1 FROM pg_roles ...)` so migrations run cleanly on both Supabase and plain PostgreSQL test DBs) blocks all Supabase Data API access; tests verify `pg_class.relrowsecurity = true`, zero rows in `pg_policies`, and access denial for a non-bypass role.
 
 ## Hold Expiry
 The constraint cannot depend on the current time, so an expired PENDING row still blocks until its status changes.

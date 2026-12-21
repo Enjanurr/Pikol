@@ -2,11 +2,12 @@
 
 ## Current
 - Active slice: none
-- Next action: /grill-me .agents/plans/phase-1-auth.md
+- Next action: /piv-slice for Slice 1 (.agents/plans/slice-1.md)
 
 ## Completed Slices
 | Date | Slice | Checks run and result | Commit |
 |---|---|---|---|
+| 2026-12-21 | Phase 1: Authentication and role guards | `npm run lint` (0), `npm run typecheck` (0), `npm test` (22/22: 12 unit + 10 real-PG integration on `pickle_test`), `npm run build` (0), live Vite→Express auth smoke test (8/8), `0001_phase1_auth` applied on dev Supabase with RLS enabled and 0 policies | pending commit |
 
 ## Decisions
 | Date | Decision | Reason |
@@ -16,10 +17,11 @@
 | 2026-12-21 | Replace Next.js assumption with React + Vite + TypeScript (client/), Express + TypeScript REST API (server/), Supabase PostgreSQL (Direct port 5432 on IPv6 / Supavisor Session Pooler port 5432 on IPv4; avoid Transaction Pooler port 6543; separate test DB), custom JWT cookie auth (no Supabase Auth), private Supabase Storage via Express only, no Supabase keys or DB URL in client/, RLS enabled with no public policies on all app tables, btree_gist overlap exclusion constraint in SQL migration, same-origin via Vite dev proxy and prod reverse proxy, sleep/restart-safe expiry sweep | Matches chosen architecture, keeps database and storage credentials strictly server-side, blocks Supabase public Data API exposure, and keeps cookies same-origin with resilient DB-driven expiry |
 | 2026-12-21 | Tighten doc consistency: stream payment proofs strictly through Express (no signed Supabase Storage URLs to client/), make POST /api/auth/logout refresh-cookie-based and idempotent, enforce Origin check on all browser /api/* writes (exempting only server-to-server /api/jobs/sweep), and enforce DB-time sleep-safe preconditions on booking reads and cancel transitions | Resolves contradictions between ui-api.md, phase-1-auth.md, schema.md, and AGENTS.md before implementation begins |
 | 2026-12-21 | Lock MVP product rules: NO_SHOW frees slot (walk-ins may book current hour); bookers see booking status only with no booker proof endpoint; idempotency_key with same court/times returns original booking (200) and different details returns 422; timezone defaults to Asia/Manila and settings accept only whole-hour UTC offset zones; accept all [ASSUMED] defaults as MVP defaults (proof upload stops 15-min timer and starts 12-h review window capped at slot start); keep slice-1.md as an outline to expand with /piv-slice before starting | Closes remaining product/API ambiguities and payment proof timing open question while keeping library and scheduler choices open for Phase 1 |
+| 2026-12-21 | Phase 1 /grill-me decisions: strict immediate refresh-token reuse revocation (no grace window; Web Locks + BroadcastChannel across tabs); reject missing or "null" Origin with 403 (no Referer fallback); explicit TRUST_PROXY hop count + in-memory rate limiting with dual login keys (per-IP + IP/email); validate OWNER_*/ADMIN_* only in seed script and fail fast in prod if COOKIE_SECURE != true or APP_ORIGIN not https://; logout falls back to verified access cookie sid if refresh cookie is absent; users.phone nullable/optional on registration; confirm stack pg + node-pg-migrate + jose + @node-rs/argon2 + zod + Vitest + Supertest + Playwright | Resolves auth race, CSRF, proxy-IP rate-limiting, prod boot safety, logout revocation, schema nullability, and library stack decisions before Phase 1 scaffolding |
 
 ## Bugs and Fixes
 | Date | Symptom | Root cause | Fix | Test added |
 |---|---|---|---|---|
 
 ## Open Questions
-- Remaining library choices (SQL migration/query tool, JWT/Argon2 libraries, test runners, and external scheduler trigger for /api/jobs/sweep)
+- External scheduler trigger for /api/jobs/sweep (for Slice 3/5)

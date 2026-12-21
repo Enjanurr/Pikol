@@ -1,0 +1,28 @@
+{
+  "name": "pickle-court",
+  "private": true,
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev:client": "npm --workspace client run dev",
+    "dev:server": "npm --workspace server run dev",
+    "dev": "concurrently --kill-others-on-fail -n server,client -c cyan,magenta \"npm run dev:server\" \"npm run dev:client\"",
+    "build": "npm --workspace server run build && npm --workspace client run build",
+    "lint": "eslint .",
+    "typecheck": "npm --workspace server run typecheck && npm --workspace client run typecheck",
+    "test": "npm --workspace server run test",
+    "migrate": "npm --workspace server run migrate",
+    "seed": "npm --workspace server run seed"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "concurrently": "^9.1.0",
+    "eslint": "^9.17.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "eslint-plugin-react-refresh": "^0.4.16",
+    "globals": "^15.14.0",
+    "typescript-eslint": "^8.19.1"
+  }
+}

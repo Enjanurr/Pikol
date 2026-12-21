@@ -1,22 +1,23 @@
 # Agent Guardrails: Pickle Court
 
-## Stack (confirm remaining libraries before Phase 1)
+## Stack
 - Frontend: React + Vite + TypeScript (client/)
 - Backend: Express + TypeScript REST API (server/)
 - DB: Supabase PostgreSQL, accessed only by server/ (needs btree_gist extension for range exclusion constraints). Per Supabase docs for long-running Express servers, use Direct Connection (port 5432) on IPv6 hosts (or IPv4 with Supabase IPv4 add-on) or Supavisor Session Pooler (port 5432) on IPv4-only hosts, using a bounded in-process connection pool with TLS/SSL; avoid Transaction Pooler (port 6543). Use a separate database for tests.
-- ORM / migrations: <SQL migration tool / query builder or ORM> (keep btree_gist, exclusion constraint, and RLS in SQL migrations)
-- Auth: Custom JWT + HttpOnly cookies in Express (.agents/plans/phase-1-auth.md); do NOT use Supabase Auth.
+- ORM / migrations: pg (node-postgres) + node-pg-migrate (raw SQL migrations keeping btree_gist, exclusion constraint, and RLS in SQL)
+- Auth: Custom JWT (jose HS256) + @node-rs/argon2 (Argon2id) + zod + HttpOnly cookies in Express (.agents/plans/phase-1-auth.md); do NOT use Supabase Auth.
 - File storage: Private Supabase Storage bucket, accessed only through server/ (never from client/).
-- Tests: <unit/integration runner> + <E2E runner>
+- Tests: Vitest + Supertest (unit/integration) + Playwright (E2E)
 
-## Core Commands (fill in during Phase 1)
-- Install: <cmd>
-- Dev: <cmd>
-- Migrate: <cmd>
-- Seed: <cmd>
-- Lint / typecheck: <cmd>
-- Test: <cmd>
-- Build: <cmd>
+## Core Commands
+- Install: npm install (root, client/, and server/ workspaces)
+- Dev: npm run dev (starts server/ and client/ together)
+- Dev (single): npm run dev:server / npm run dev:client
+- Migrate: npm run migrate
+- Seed: npm run seed
+- Lint / typecheck: npm run lint && npm run typecheck
+- Test: npm test
+- Build: npm run build
 
 ## Workflow
 - Read WBS.md and LOG.md first. Build ONE phase or slice at a time.
@@ -38,9 +39,9 @@
 - No server secrets, Supabase keys, or database URLs in client/.
 - Block public Supabase Data API access on all app tables: enable RLS with no public policies in SQL migrations, regardless of project defaults.
 - Auth uses our custom JWT cookie design (phase-1-auth.md); never use Supabase Auth.
-- Browser and API appear same-origin (Vite proxy in dev; reverse proxy or rewrite in production). Tokens are stored only in HttpOnly, SameSite=Lax cookies (Secure in production); never in localStorage, sessionStorage, or response bodies. All browser state-changing /api/* requests (including auth and cookie-authenticated writes) require an exact Origin match against APP_ORIGIN; only server-to-server /api/jobs/sweep (scheduler secret, no cookies) is exempt.
+- Browser and API appear same-origin (Vite proxy in dev; reverse proxy or rewrite in production). Tokens are stored only in HttpOnly, SameSite=Lax cookies (Secure in production); never in localStorage, sessionStorage, or response bodies. All browser state-changing /api/* requests (including auth and cookie-authenticated writes) require an exact Origin match against APP_ORIGIN; only server-to-server /api/jobs/sweep (scheduler secret, no cookies) is exempt. Missing or "null" Origin headers are strictly rejected with 403 (no Referer fallback).
 - Check role (against an explicit list of allowed roles), active status (is_active), and ownership on the server for every protected request.
-- Hash passwords; rate-limit auth and booking creation.
+- Hash passwords with Argon2id (@node-rs/argon2); rate-limit auth and booking creation using an explicit TRUST_PROXY hop count (0 in dev, 1+ in prod; never blind true) and dual login keys (per-IP and IP + normalized email). Validate OWNER_*/ADMIN_* seed credentials only in the seed script (not on API boot); fail fast on API boot in production if COOKIE_SECURE is not true or APP_ORIGIN is not https://.
 - Disabled accounts (is_active = false) cannot log in, refresh tokens, or access protected routes; check is_active on every protected request, login, and refresh, and revoke all active sessions when an account is disabled.
 - Uploads: images only, size-limited, content-checked, private Supabase Storage bucket, random names, accessed only through Express (server/) (streamed on read; never expose direct or signed Supabase Storage URLs to client/).
 - Public registration always creates BOOKER. First OWNER and ADMIN are seeded from env values (insert only if missing; never overwrite password, role, or is_active); additional OWNER accounts are created, disabled, or re-enabled by ADMIN only (re-enabling does not restore old sessions).
