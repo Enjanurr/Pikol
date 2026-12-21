@@ -1,0 +1,70 @@
+# Agent Guardrails: Pickle Court
+
+## Stack (confirm remaining libraries before Phase 1)
+- Frontend: React + Vite + TypeScript (client/)
+- Backend: Express + TypeScript REST API (server/)
+- DB: Supabase PostgreSQL, accessed only by server/ (needs btree_gist extension for range exclusion constraints). Per Supabase docs for long-running Express servers, use Direct Connection (port 5432) on IPv6 hosts (or IPv4 with Supabase IPv4 add-on) or Supavisor Session Pooler (port 5432) on IPv4-only hosts, using a bounded in-process connection pool with TLS/SSL; avoid Transaction Pooler (port 6543). Use a separate database for tests.
+- ORM / migrations: <SQL migration tool / query builder or ORM> (keep btree_gist, exclusion constraint, and RLS in SQL migrations)
+- Auth: Custom JWT + HttpOnly cookies in Express (.agents/plans/phase-1-auth.md); do NOT use Supabase Auth.
+- File storage: Private Supabase Storage bucket, accessed only through server/ (never from client/).
+- Tests: <unit/integration runner> + <E2E runner>
+
+## Core Commands (fill in during Phase 1)
+- Install: <cmd>
+- Dev: <cmd>
+- Migrate: <cmd>
+- Seed: <cmd>
+- Lint / typecheck: <cmd>
+- Test: <cmd>
+- Build: <cmd>
+
+## Workflow
+- Read WBS.md and LOG.md first. Build ONE phase or slice at a time.
+- Write the plan in .agents/plans/phase-N-*.md or .agents/plans/slice-N.md, then wait for approval.
+- Do not add features outside PRD.md. Ask when a rule is unclear.
+- Update FILETREE.md and LOG.md when a phase or slice is done.
+
+## Domain Rules
+- Never hardcode court count, court IDs, names, hours, or prices.
+- The database enforces non-overlap; UI checks are only a convenience.
+- Never hard-delete courts or bookings.
+- Store instants in UTC; display and evaluate rules in the venue timezone.
+- Never trust client values for price, status, role, user ID, or time rules.
+- Status changes go through one booking service that validates transitions.
+- Expiry and auto-complete jobs must be safe if the Express server sleeps or restarts (idempotent, DB-time driven, and booking, availability, proof, approval, cancel, and read paths never depend on the sweep timer).
+
+## Security
+- Secrets only in env files that git ignores; keep .env.example current.
+- No server secrets, Supabase keys, or database URLs in client/.
+- Block public Supabase Data API access on all app tables: enable RLS with no public policies in SQL migrations, regardless of project defaults.
+- Auth uses our custom JWT cookie design (phase-1-auth.md); never use Supabase Auth.
+- Browser and API appear same-origin (Vite proxy in dev; reverse proxy or rewrite in production). Tokens are stored only in HttpOnly, SameSite=Lax cookies (Secure in production); never in localStorage, sessionStorage, or response bodies. All browser state-changing /api/* requests (including auth and cookie-authenticated writes) require an exact Origin match against APP_ORIGIN; only server-to-server /api/jobs/sweep (scheduler secret, no cookies) is exempt.
+- Check role (against an explicit list of allowed roles), active status (is_active), and ownership on the server for every protected request.
+- Hash passwords; rate-limit auth and booking creation.
+- Disabled accounts (is_active = false) cannot log in, refresh tokens, or access protected routes; check is_active on every protected request, login, and refresh, and revoke all active sessions when an account is disabled.
+- Uploads: images only, size-limited, content-checked, private Supabase Storage bucket, random names, accessed only through Express (server/) (streamed on read; never expose direct or signed Supabase Storage URLs to client/).
+- Public registration always creates BOOKER. First OWNER and ADMIN are seeded from env values (insert only if missing; never overwrite password, role, or is_active); additional OWNER accounts are created, disabled, or re-enabled by ADMIN only (re-enabling does not restore old sessions).
+- OWNER and ADMIN cannot make online BOOKER bookings.
+- No passwords, tokens, or payment proofs in logs.
+
+## Validation (no-mock rule)
+- Constraint, concurrency, and expiry tests run against a separate real PostgreSQL test database.
+- Never mock the database or booking service to make a check pass.
+- Never weaken, skip, or delete a failing test without approval.
+- "Done" requires showing the command run and its actual result.
+- Never run tests or resets against production data.
+
+## Migrations
+- Never edit an applied migration; add a new one.
+- Keep the booking overlap exclusion constraint (requiring btree_gist) and RLS-with-no-public-policies rules in SQL migrations.
+- Ask before any destructive change.
+
+## On-Demand Context
+| When working on | Read |
+|---|---|
+| Tables, constraints, statuses, expiry | .agents/reference/schema.md |
+| Screens and endpoints | .agents/reference/ui-api.md |
+| User flows | .agents/reference/user-flows.md |
+| Auth blueprint and cookies/CSRF | .agents/plans/phase-1-auth.md |
+| Phase and slice plans | .agents/plans/phase-N-*.md, .agents/plans/slice-N.md |
+| Scope and business rules | PRD.md |

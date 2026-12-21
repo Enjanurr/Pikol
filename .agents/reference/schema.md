@@ -1,0 +1,67 @@
+# Schema Spec
+
+## Database & Access
+- Supabase PostgreSQL, accessed exclusively by the Express backend (`server/`); never accessed from `client/`.
+- Connection string (per Supabase docs for long-running Express servers): Direct Connection (`db.<project-ref>.supabase.co`, port `5432`) on IPv6-capable hosts (or IPv4 with the Supabase IPv4 add-on), or Supavisor Session Pooler (`<region>.pooler.supabase.com`, port `5432`, IPv4, username `postgres.<project-ref>`) on IPv4-only hosts, using a single bounded Express connection pool with TLS/SSL. Avoid Transaction Pooler (port `6543`).
+- Use a separate PostgreSQL database for tests (`TEST_DATABASE_URL`).
+- Auth uses custom `users` and `refresh_tokens` tables; do NOT use Supabase Auth.
+
+## Entities
+**users**: id, name, email (unique, case-insensitive), phone, password_hash (Argon2id), role (BOOKER | OWNER | ADMIN; default BOOKER), is_active (boolean, default true), created_at
+- Disabled users (is_active = false) cannot log in, refresh tokens, or access protected endpoints. Disabling revokes all active refresh_tokens (revoke_reason = DISABLED); re-enabling does not restore old sessions.
+
+**refresh_tokens**: id (jti), user_id (FK -> users.id), family_id, token_hash (unique, SHA-256), expires_at, created_at, revoked_at (nullable), revoke_reason (ROTATED | LOGOUT | REUSE | DISABLED, nullable), replaced_by_id (nullable FK -> refresh_tokens.id)
+
+**courts**: id, name (unique), type, hourly_rate (>= 0), is_active, sort_order, created_at
+
+**venue_settings** (exactly one row): timezone (default Asia/Manila; settings accept only IANA timezones with whole-hour UTC offsets), open_time, close_time (> open), currency, booking_window_days, lead_cutoff_min, cancel_cutoff_hours, hold_minutes, review_window_hours, no_show_grace_min, max_hours_per_booking, max_pending_per_user, proof_required
+
+**bookings**
+- id, court_id (required), user_id (nullable)
+- kind: ONLINE | WALK_IN | BLOCK
+- status: PENDING | CONFIRMED | COMPLETED | NO_SHOW | CANCELLED | EXPIRED
+- start_at, end_at (timezone-aware instants)
+- total_price (snapshot), expires_at (PENDING only)
+- guest_name, guest_phone (walk-in), note (block reason)
+- proof_file_key (random object key in private Supabase Storage bucket, accessed only through Express), payment_reference, proof_submitted_at
+- rejection_reason (nullable text; required when payment proof is rejected)
+- idempotency_key (unique per user when non-null; same key with same court and start/end times returns original booking with 200, same key with different details returns 422)
+- created_by (nullable FK -> users.id; required for WALK_IN and BLOCK)
+- created_at, updated_at, cancelled_at, cancelled_by (nullable FK -> users.id)
+
+## Relationships
+- user 1:N refresh_tokens; court 1:N bookings; user 1:N bookings (user_id, created_by, cancelled_by)
+- Foreign keys restrict deletion.
+
+## Design Note
+Blocks live in bookings (kind = BLOCK) instead of a blocked_slots table, so one constraint covers online bookings, walk-ins, and maintenance.
+
+## Database Constraints
+1. No overlap: SQL migration enables `btree_gist` extension and defines an exclusion constraint on same court_id AND overlapping time range, applied only to rows with status PENDING, CONFIRMED, or COMPLETED. Range is start-inclusive, end-exclusive. NO_SHOW is excluded so marking NO_SHOW frees the slot (allowing owner/admin walk-ins to book the current hour).
+2. end_at > start_at; both on whole-hour boundaries in venue time (venue timezone restricted to whole-hour UTC offsets).
+3. PENDING requires expires_at.
+4. ONLINE kind requires user_id; WALK_IN requires guest_name and created_by; BLOCK requires note, created_by, and zero price.
+5. total_price >= 0.
+6. Indexes: (court_id, start_at), (user_id, start_at), expires_at for PENDING, partial unique (user_id, idempotency_key) WHERE user_id IS NOT NULL AND idempotency_key IS NOT NULL, refresh_tokens(user_id, family_id).
+7. Public Data API lockdown: enable RLS with no public policies on every app table (`users`, `refresh_tokens`, `courts`, `venue_settings`, `bookings`) in SQL migrations, blocking public Supabase Data API access regardless of project defaults. Express connects with a privileged server-side Postgres role (bypassing RLS), while enabling RLS with no public policies (and revoking `anon`/`authenticated` table grants where those roles exist) blocks all Supabase Data API access; tests verify `pg_class.relrowsecurity = true`, zero rows in `pg_policies`, and access denial for a non-bypass role.
+
+## Hold Expiry
+The constraint cannot depend on the current time, so an expired PENDING row still blocks until its status changes.
+- Booking transaction: lock the user row first (ONLINE bookings), then lock the court row, confirm the court is active, mark that court's overdue PENDING rows EXPIRED, check active pending-hold limit (status = PENDING AND expires_at > now()), then insert.
+- Availability reads treat overdue PENDING as free; booking list/detail/payment-queue reads derive effective status from DB `now()` (overdue PENDING treated as EXPIRED; ended CONFIRMED treated as COMPLETED) so UI stays consistent even if the Express server slept and the sweep has not run.
+- Scheduled sweep (e.g., external cron calling `POST /api/jobs/sweep` with scheduler secret, plus optional catch-up on startup) expires overdue holds and completes ended bookings; it is idempotent, uses DB `now()`, and is safe if the Express server sleeps or restarts.
+- Proof upload: one atomic update, allowed once. Sets proof_submitted_at = now(), proof_file_key, payment_reference, and expires_at = LEAST(now() + review_window_hours, start_at) only when status = PENDING, proof_submitted_at IS NULL, and expires_at > now(). A second upload returns 409; an expired hold returns 410.
+- Approval updates only if status is PENDING and expires_at is in the future.
+- Cancel updates enforce DB-time preconditions (PENDING requires `expires_at > now()`; CONFIRMED requires `end_at > now()`) so an un-swept expired or ended booking cannot be transitioned to CANCELLED.
+- Use database time, never client time.
+
+## Other Races
+- Lock order everywhere: user row, then court row.
+- Pending-hold limit: lock the user row first and count only active holds (status = PENDING AND expires_at > now(), using DB time).
+- Deactivating a court locks the court row (same court lock as booking).
+- Status changes are conditional on the current status.
+- Constraint violations map to HTTP 409.
+
+## Seed Rules
+- Insert only if missing (ON CONFLICT DO NOTHING): first OWNER and ADMIN from env (Phase 1); venue_settings and 3 default courts if none exist (Slice 1).
+- Re-seeding never overwrites an existing user's password_hash, role, or is_active.

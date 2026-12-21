@@ -1,0 +1,60 @@
+# Work Breakdown
+
+## Phase 1: Authentication and role guards
+- Goal: confirm remaining library choices, scaffold client/ (React + Vite + TypeScript with /api dev proxy) and server/ (Express + TypeScript + Supabase PostgreSQL), fill Core Commands in AGENTS.md, and build custom JWT auth (no Supabase Auth) with three roles (BOOKER, OWNER, ADMIN), HttpOnly/SameSite=Lax/Secure cookies + Origin CSRF checks, refresh rotation with reuse revocation, register, login, refresh, logout, me, Express allowed-roles + is_active guard, RLS blocking public Data API access on auth tables, and insert-only env seed for first OWNER and ADMIN.
+- Depends on: confirmed library choices.
+- Done when:
+  - Public registration always creates BOOKER and ignores any client role field.
+  - First OWNER and ADMIN are seeded from env values (OWNER_EMAIL/OWNER_PASSWORD, ADMIN_EMAIL/ADMIN_PASSWORD) only if missing; re-seeding never overwrites password, role, or is_active.
+  - Tokens live only in HttpOnly, SameSite=Lax cookies (Secure in production); writes from a foreign Origin return 403.
+  - Login, refresh, logout, and me work; disabled users (is_active = false) cannot log in, refresh, or access protected routes, and disabling revokes all their active sessions.
+  - Server-side role guard accepts a list of allowed roles: BOOKER gets 403 on owner/admin routes; OWNER gets 403 on ADMIN-only routes.
+  - Public Supabase Data API access to users and refresh_tokens is blocked (RLS enabled with no public policies); client/ contains no Supabase keys or DB URL; browser and API operate same-origin via Vite dev proxy / prod reverse proxy.
+
+## Slice 1: Booking schema and integrity
+- Goal: venue_settings, courts, and bookings SQL migrations (including btree_gist overlap exclusion constraint and RLS blocking public Data API access), insert-only seed, and Express booking creation with non-overlap integrity.
+- Depends on: Phase 1.
+- Done when:
+  - Separate real PostgreSQL test database migrates (with btree_gist, overlap exclusion constraint, and RLS enabled with no public policies on booking tables) and seeds (settings, 3 default courts if none exist, plus Phase 1 accounts); re-seeding changes nothing and never overwrites existing records.
+  - Two parallel overlapping inserts: exactly one succeeds.
+  - Back-to-back bookings both succeed.
+  - Overdue PENDING holds expire and do not block (including across courts when checking pending-hold limits); inactive courts are rejected.
+  - Only BOOKER can create online bookings (OWNER and ADMIN get 403).
+
+## Slice 2: Courts, settings, availability grid
+- Goal: owner/admin court CRUD and settings; public dynamic grid.
+- Depends on: Slice 1.
+- Done when:
+  - Adding a 4th court shows it with no code change.
+  - Deactivated court leaves the public grid; history remains.
+  - Grid is correct when server and browser timezones differ from the venue.
+
+## Slice 3: Booker booking and hold expiry
+- Goal: create online booking, 15-min hold, proof upload, My Bookings.
+- Depends on: Slice 2.
+- Done when:
+  - 20 simultaneous requests for one slot yield 1 success and 19 conflicts.
+  - An expired hold is bookable even if the Express server slept, restarted, or the sweep job is off (booking/availability do not rely on the sweep timer; sweep catches up idempotently from DB time).
+  - Payment proofs upload to a private Supabase Storage bucket exclusively through Express.
+  - Proof upload is atomic and allowed once (second upload returns 409); upload after expiry is rejected (410).
+  - Past, cutoff, out-of-window, and out-of-hours requests fail server-side.
+  - OWNER and ADMIN cannot create online bookings.
+
+## Slice 4: Payment review and cancellation
+- Goal: owner/admin approve/reject; booker cancel.
+- Depends on: Slice 3.
+- Done when:
+  - Approve racing with expiry or cancel leaves one valid final state.
+  - Cancel works just before the cutoff and fails just after.
+  - A booker cannot read or cancel another booker's booking, and cannot view any payment proof file (bookers see booking status only; proof files are OWNER/ADMIN only).
+  - Payment proof review streams from private Supabase Storage exclusively through Express (no direct or signed Supabase Storage URLs exposed to client/).
+
+## Slice 5: Owner operations and admin account management
+- Goal: all-bookings view, walk-ins, blocks, no-show, auto-complete (OWNER and ADMIN); create, disable, and re-enable OWNER accounts (ADMIN only).
+- Depends on: Slice 4.
+- Done when:
+  - Walk-in or block over an existing booking is rejected.
+  - No-show fails before the grace period ends.
+  - Ended confirmed bookings become COMPLETED; the sweep job is idempotent and safe across server sleep or restart.
+  - ADMIN can create, disable, and re-enable OWNER accounts; disabling revokes all active sessions so disabled OWNER can no longer log in, refresh, or access protected routes; re-enabling does not restore old sessions.
+  - OWNER gets 403 on ADMIN-only owner-account management routes.
