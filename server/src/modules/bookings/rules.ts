@@ -1,0 +1,105 @@
+import {
+  addDaysToDateString,
+  getVenueLocalParts,
+  isValidWholeHourTimezone,
+  isWholeHourInstant,
+  parseTimeToHour,
+} from '../../lib/time.js';
+import { BookingError, type BookingStatus, type VenueSettings } from './types.js';
+
+const HOUR_MS = 60 * 60 * 1000;
+
+export function getEffectiveBookingStatus(
+  booking: { status: BookingStatus; expires_at: Date | null; end_at: Date },
+  dbNow: Date,
+): BookingStatus {
+  if (
+    booking.status === 'PENDING' &&
+    booking.expires_at !== null &&
+    booking.expires_at.getTime() <= dbNow.getTime()
+  ) {
+    return 'EXPIRED';
+  }
+  if (booking.status === 'CONFIRMED' && booking.end_at.getTime() <= dbNow.getTime()) {
+    return 'COMPLETED';
+  }
+  return booking.status;
+}
+
+export function isBookingBlockingSlot(
+  booking: { status: BookingStatus; expires_at: Date | null; end_at: Date },
+  dbNow: Date,
+): boolean {
+  const effective = getEffectiveBookingStatus(booking, dbNow);
+  return effective === 'PENDING' || effective === 'CONFIRMED' || effective === 'COMPLETED';
+}
+
+export function validateOnlineBookingRules(input: {
+  startAt: Date;
+  endAt: Date;
+  dbNow: Date;
+  settings: VenueSettings;
+}): { hours: number } {
+  const { startAt, endAt, dbNow, settings } = input;
+
+  if (!Number.isFinite(startAt.getTime()) || !Number.isFinite(endAt.getTime())) {
+    throw new BookingError(422, 'Start and end times must be valid timestamps.');
+  }
+  if (endAt.getTime() <= startAt.getTime()) {
+    throw new BookingError(422, 'End time must be after start time.');
+  }
+  if (!isWholeHourInstant(startAt) || !isWholeHourInstant(endAt)) {
+    throw new BookingError(422, 'Booking start and end times must be on whole-hour boundaries.');
+  }
+
+  const diffMs = endAt.getTime() - startAt.getTime();
+  if (diffMs % HOUR_MS !== 0) {
+    throw new BookingError(422, 'Booking duration must be a whole number of hours.');
+  }
+  const hours = diffMs / HOUR_MS;
+  if (hours < 1 || hours > settings.max_hours_per_booking) {
+    throw new BookingError(
+      422,
+      `Booking duration must be between 1 and ${settings.max_hours_per_booking} consecutive hours.`,
+    );
+  }
+
+  if (!isValidWholeHourTimezone(settings.timezone)) {
+    throw new BookingError(422, 'Venue timezone configuration is invalid.');
+  }
+
+  const startLocal = getVenueLocalParts(startAt, settings.timezone);
+  const endLocal = getVenueLocalParts(endAt, settings.timezone);
+  const todayLocal = getVenueLocalParts(dbNow, settings.timezone);
+
+  if (startLocal.date !== endLocal.date) {
+    throw new BookingError(422, 'Bookings cannot cross midnight in the venue timezone.');
+  }
+
+  const openHour = parseTimeToHour(settings.open_time);
+  const closeHour = parseTimeToHour(settings.close_time);
+  if (startLocal.hour < openHour || endLocal.hour > closeHour) {
+    throw new BookingError(
+      422,
+      `Bookings must be within venue hours (${String(openHour).padStart(2, '0')}:00–${String(closeHour).padStart(2, '0')}:00).`,
+    );
+  }
+
+  const earliestStartMs = dbNow.getTime() + settings.lead_cutoff_min * 60_000;
+  if (startAt.getTime() < earliestStartMs) {
+    throw new BookingError(
+      422,
+      `Bookings must be made at least ${settings.lead_cutoff_min} minutes before start time.`,
+    );
+  }
+
+  const maxDate = addDaysToDateString(todayLocal.date, settings.booking_window_days);
+  if (startLocal.date < todayLocal.date || startLocal.date > maxDate) {
+    throw new BookingError(
+      422,
+      `Bookings must be within the next ${settings.booking_window_days} days.`,
+    );
+  }
+
+  return { hours };
+}

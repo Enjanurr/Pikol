@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 import dotenv from 'dotenv';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { createPool } from '../../src/lib/db.js';
+import { createPool, withTransaction } from '../../src/lib/db.js';
 import { hashPassword } from '../../src/modules/auth/password.js';
 import { normalizeEmail } from '../../src/modules/auth/validation.js';
 
@@ -80,14 +80,68 @@ export async function seedInitialAccounts(pool: Pool, seedEnv: SeedEnv): Promise
   };
 }
 
+export interface VenueSeedResult {
+  settingsInserted: boolean;
+  courtsInserted: number;
+}
+
+const DEFAULT_COURTS: ReadonlyArray<{
+  name: string;
+  type: string;
+  hourlyRate: number;
+  sortOrder: number;
+}> = [
+  { name: 'Court 1', type: 'Outdoor', hourlyRate: 500, sortOrder: 1 },
+  { name: 'Court 2', type: 'Outdoor', hourlyRate: 500, sortOrder: 2 },
+  { name: 'Court 3', type: 'Outdoor', hourlyRate: 500, sortOrder: 3 },
+];
+
+export async function seedVenueAndCourts(pool: Pool): Promise<VenueSeedResult> {
+  return withTransaction(pool, async (client) => {
+    const settingsRes = await client.query(
+      `INSERT INTO public.venue_settings (
+         id, timezone, open_time, close_time, currency,
+         booking_window_days, lead_cutoff_min, cancel_cutoff_hours,
+         hold_minutes, review_window_hours, no_show_grace_min,
+         max_hours_per_booking, max_pending_per_user, proof_required
+       )
+       VALUES (1, 'Asia/Manila', '06:00:00', '22:00:00', 'PHP', 14, 60, 12, 15, 12, 15, 4, 2, TRUE)
+       ON CONFLICT (id) DO NOTHING`,
+    );
+
+    const countRes = await client.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM public.courts`,
+    );
+    let courtsInserted = 0;
+
+    if (countRes.rows[0].count === 0) {
+      for (const court of DEFAULT_COURTS) {
+        const res = await client.query(
+          `INSERT INTO public.courts (name, type, hourly_rate, is_active, sort_order)
+           VALUES ($1, $2, $3, TRUE, $4)
+           ON CONFLICT (name) DO NOTHING`,
+          [court.name, court.type, court.hourlyRate, court.sortOrder],
+        );
+        courtsInserted += res.rowCount ?? 0;
+      }
+    }
+
+    return {
+      settingsInserted: (settingsRes.rowCount ?? 0) > 0,
+      courtsInserted,
+    };
+  });
+}
+
 async function main(): Promise<void> {
   dotenv.config({ path: new URL('../../.env', import.meta.url) });
   const seedEnv = loadSeedEnv(process.env);
   const pool = createPool(seedEnv.DATABASE_URL);
   try {
-    const result = await seedInitialAccounts(pool, seedEnv);
+    const accounts = await seedInitialAccounts(pool, seedEnv);
+    const venue = await seedVenueAndCourts(pool);
     console.log(
-      `Seed complete: owner ${result.ownerInserted ? 'inserted' : 'already existed'}, admin ${result.adminInserted ? 'inserted' : 'already existed'}.`,
+      `Seed complete: owner ${accounts.ownerInserted ? 'inserted' : 'already existed'}, admin ${accounts.adminInserted ? 'inserted' : 'already existed'}, settings ${venue.settingsInserted ? 'inserted' : 'already existed'}, courts inserted=${venue.courtsInserted}.`,
     );
   } finally {
     await pool.end();

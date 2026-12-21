@@ -34,8 +34,10 @@ pickle-court/
     vitest.config.ts
     db/
       migrate.ts      TLS-aware node-pg-migrate runner (also locks pgmigrations RLS)
-      migrations/     0001_phase1_auth.sql (users, refresh_tokens, RLS)
-      seed/           index.ts (insert-only OWNER/ADMIN seed)
+      migrations/     0001_phase1_auth.sql (users, refresh_tokens, RLS),
+                      0002_slice1_bookings.sql (btree_gist, venue_settings,
+                      courts, bookings, exclusion constraint, RLS)
+      seed/           index.ts (insert-only OWNER/ADMIN, venue_settings, 3 courts)
     src/
       app.ts          Express app setup, cookie/CSRF/JSON middleware,
                       /api/health, /api/auth, /api/owner/ping, /api/admin/ping
@@ -48,13 +50,15 @@ pickle-court/
         courts/       [S2]
         settings/     [S2]
         availability/ [S2]
-        bookings/     service, rules, transitions            [S1, S3-S5]
+        bookings/     types.ts, rules.ts, service.ts (createOnlineBooking,
+                      user->court locks, DB-time hold expiry) [S1, S3-S5]
         payments/     private Supabase Storage upload/stream/review [S3-S4]
         jobs/         sleep/restart-safe sweep               [S3, S5]
-      lib/            db.ts, env.ts, storage (Supabase private bucket),
-                      time (venue timezone)
+      lib/            db.ts, env.ts, time.ts (whole-hour venue tz helpers),
+                      storage (Supabase private bucket)
     tests/
-      unit/           auth.test.ts (env, validation, Argon2id, JWT, cookies, CSRF)
-      integration/    auth/auth.integration.test.ts (requires TEST_DATABASE_URL)
+      unit/           auth.test.ts, time.test.ts
+      integration/    auth/auth.integration.test.ts,
+                      bookings/bookings.integration.test.ts (pickle_test)
   tests/
     e2e/
