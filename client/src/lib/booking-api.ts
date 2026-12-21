@@ -38,6 +38,7 @@ export interface OwnerBookingView extends SafeBookingView {
   note: string | null;
   cancelled_at: string | null;
   cancelled_by: string | null;
+  can_mark_no_show: boolean;
 }
 
 export interface BookingDetailResponse {
@@ -68,6 +69,7 @@ export interface OwnerBookingsResponse {
   timezone: string;
   currency: string;
   cancel_cutoff_hours: number;
+  no_show_grace_min: number;
   server_now: string;
 }
 
@@ -152,6 +154,8 @@ export async function fetchOwnerBookings(params?: {
   proof_submitted?: boolean;
   court_id?: string;
   kind?: BookingKind;
+  date_from?: string;
+  date_to?: string;
   page?: number;
   limit?: number;
 }): Promise<OwnerBookingsResponse> {
@@ -162,6 +166,8 @@ export async function fetchOwnerBookings(params?: {
   }
   if (params?.court_id) search.set('court_id', params.court_id);
   if (params?.kind) search.set('kind', params.kind);
+  if (params?.date_from) search.set('date_from', params.date_from);
+  if (params?.date_to) search.set('date_to', params.date_to);
   if (params?.page !== undefined) search.set('page', String(params.page));
   if (params?.limit !== undefined) search.set('limit', String(params.limit));
 
@@ -207,6 +213,94 @@ export async function rejectOwnerBooking(
     throw new ApiError(res.status, await readError(res, 'Failed to reject booking.'));
   }
   return (await res.json()) as BookingDetailResponse;
+}
+
+export async function createWalkIn(payload: {
+  court_id: string;
+  start_at: string;
+  end_at: string;
+  guest_name: string;
+  guest_phone?: string | null;
+}): Promise<BookingDetailResponse> {
+  const res = await apiFetch('/api/owner/walk-ins', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res, 'Failed to create walk-in booking.'));
+  }
+  return (await res.json()) as BookingDetailResponse;
+}
+
+export async function createBlock(payload: {
+  court_id: string;
+  start_at: string;
+  end_at: string;
+  note: string;
+}): Promise<BookingDetailResponse> {
+  const res = await apiFetch('/api/owner/blocks', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res, 'Failed to create maintenance block.'));
+  }
+  return (await res.json()) as BookingDetailResponse;
+}
+
+export async function markBookingNoShow(bookingId: string): Promise<BookingDetailResponse> {
+  const res = await apiFetch(`/api/owner/bookings/${encodeURIComponent(bookingId)}/no-show`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res, 'Failed to mark booking as no-show.'));
+  }
+  return (await res.json()) as BookingDetailResponse;
+}
+
+function getTzOffsetMinutes(timeZone: string, instant: Date): number {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(instant);
+  const map: Record<string, number> = {};
+  for (const part of parts) {
+    if (part.type !== 'literal') map[part.type] = Number(part.value);
+  }
+  const hour = map.hour === 24 ? 0 : map.hour;
+  const asUtcMs = Date.UTC(map.year, map.month - 1, map.day, hour, map.minute, map.second);
+  const instantSecMs = Math.floor(instant.getTime() / 1000) * 1000;
+  return Math.round((asUtcMs - instantSecMs) / 60_000);
+}
+
+export function getTodayVenueDate(timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const map: Record<string, string> = {};
+  for (const part of parts) {
+    if (part.type !== 'literal') map[part.type] = part.value;
+  }
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+export function venueDateHourToIso(dateStr: string, hour: number, timeZone: string): string {
+  const [yearStr, monthStr, dayStr] = dateStr.split('-');
+  const guessUtcMs = Date.UTC(Number(yearStr), Number(monthStr) - 1, Number(dayStr), hour, 0, 0);
+  const firstOffsetMin = getTzOffsetMinutes(timeZone, new Date(guessUtcMs));
+  const adjustedMs = guessUtcMs - firstOffsetMin * 60_000;
+  const secondOffsetMin = getTzOffsetMinutes(timeZone, new Date(adjustedMs));
+  return new Date(guessUtcMs - secondOffsetMin * 60_000).toISOString();
 }
 
 export function formatVenueRange(

@@ -1,8 +1,8 @@
 # Project Log
 
 ## Current
-- Active slice: none
-- Next action: /piv-slice for Slice 5 (.agents/plans/slice-5.md)
+- Active slice: none (all MVP phases/slices complete)
+- Next action: Configure production env secrets, private Supabase Storage bucket, and external sweep trigger; optional E2E tests / multer 2.x upgrade
 
 ## Completed Slices
 | Date | Slice | Checks run and result | Commit |
@@ -11,7 +11,8 @@
 | 2026-12-21 | Slice 1: Booking schema and integrity | `npm run lint` (0), `npm run typecheck` (0), `npm test` (35/35: 17 unit + 18 real-PG integration on `pickle_test`), `npm run build` (0), `0002_slice1_bookings` applied on dev Supabase (`btree_gist` enabled; all 6 tables RLS enabled, 0 policies) | `1e81ae6` |
 | 2026-12-21 | Slice 2: Courts CRUD, venue settings, and availability grid | `npm run lint` (0), `npm run typecheck` (0), `npm test` (44/44: 21 unit + 23 real-PG integration on `pickle_test`), `npm run build` (0), client secret/storage scan clean, applied migrations untouched | `140f161` |
 | 2026-12-21 | Slice 3: Booker booking, hold expiry, proof upload, and My Bookings | `npm run lint` (0), `npm run typecheck` (0), `npm test` (53/53: 26 unit + 27 real-PG integration on `pickle_test`, incl. 20-way race = 1x201 + 19x409), `npm run build` (0), client secret/storage scan clean, applied migrations untouched | `92137f4` |
-| 2026-12-21 | Slice 4: Payment review, proof streaming, and cancellation | `npm run lint` (0), `npm run typecheck` (0), `npm test` (62/62: 31 unit + 31 real-PG integration on `pickle_test`, incl. approve/reject/cancel/sweep races & cutoff boundary), `npm run build` (0), client secret/storage scan clean, applied migrations untouched | committed |
+| 2026-12-21 | Slice 4: Payment review, proof streaming, and cancellation | `npm run lint` (0), `npm run typecheck` (0), `npm test` (62/62: 31 unit + 31 real-PG integration on `pickle_test`, incl. approve/reject/cancel/sweep races & cutoff boundary), `npm run build` (0), client secret/storage scan clean, applied migrations untouched | `58fbafc` |
+| 2026-12-21 | Slice 5: Owner operations and admin owner-account management | `npm run lint` (0), `npm run typecheck` (0), `npm test` (70/70: 34 unit + 36 real-PG integration on `pickle_test`, incl. walk-ins/blocks, no-show grace + current-hour slot freeing, idempotent sweep, and owner disable/re-enable session revocation), `npm run build` (0), client secret/storage scan clean, applied migrations untouched | committed |
 
 ## Decisions
 | Date | Decision | Reason |

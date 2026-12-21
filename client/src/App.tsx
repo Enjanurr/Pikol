@@ -1,8 +1,10 @@
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { AdminOwnersPage } from './pages/admin/AdminOwnersPage';
 import { BookingConfirmPage } from './pages/booker/BookingConfirmPage';
 import { BookingDetailPage } from './pages/booker/BookingDetailPage';
 import { MyBookingsPage } from './pages/booker/MyBookingsPage';
+import { OwnerBookingsPage } from './pages/owner/OwnerBookingsPage';
 import { OwnerCourtsPage } from './pages/owner/OwnerCourtsPage';
 import { OwnerPaymentsPage } from './pages/owner/OwnerPaymentsPage';
 import { OwnerSettingsPage } from './pages/owner/OwnerSettingsPage';
@@ -33,6 +35,9 @@ function AppShell() {
             )}
             {isStaff && (
               <>
+                <Link to="/owner/bookings" className="nav-link">
+                  Bookings
+                </Link>
                 <Link to="/owner/payments" className="nav-link">
                   Payments
                 </Link>
@@ -43,6 +48,11 @@ function AppShell() {
                   Settings
                 </Link>
               </>
+            )}
+            {user?.role === 'ADMIN' && (
+              <Link to="/admin/owners" className="nav-link">
+                Owner Accounts
+              </Link>
             )}
           </nav>
         </div>
@@ -107,7 +117,15 @@ function AppShell() {
             path="/owner"
             element={
               <ProtectedRoute allowedRoles={['OWNER', 'ADMIN']}>
-                <Navigate to="/owner/courts" replace />
+                <Navigate to="/owner/bookings" replace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/owner/bookings"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'ADMIN']}>
+                <OwnerBookingsPage />
               </ProtectedRoute>
             }
           />
@@ -139,10 +157,15 @@ function AppShell() {
             path="/admin"
             element={
               <ProtectedRoute allowedRoles={['ADMIN']}>
-                <section className="card status-card">
-                  <h1>Admin Area</h1>
-                  <p>Authorized access confirmed.</p>
-                </section>
+                <Navigate to="/admin/owners" replace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/owners"
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN']}>
+                <AdminOwnersPage />
               </ProtectedRoute>
             }
           />

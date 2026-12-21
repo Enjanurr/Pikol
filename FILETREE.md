@@ -22,18 +22,20 @@ pickle-court/
         public/       AvailabilityPage (/, slot pick), LoginPage, RegisterPage [P1, S2, S3]
         booker/       BookingConfirmPage (/book), BookingDetailPage (/bookings/:id),
                       MyBookingsPage (/my-bookings)          [S3]
-        owner/        OwnerPaymentsPage (/owner/payments) [S4],
+        owner/        OwnerBookingsPage (/owner/bookings) [S5],
+                      OwnerPaymentsPage (/owner/payments) [S4],
                       OwnerCourtsPage (/owner/courts),
-                      OwnerSettingsPage (/owner/settings) [S2];
-                      bookings, walk-ins, blocks (S5)        [OWNER, ADMIN]
-        admin/        owners (create, disable, re-enable)
-                      (S5)                                   [ADMIN]
+                      OwnerSettingsPage (/owner/settings)    [S2] [OWNER, ADMIN]
+        admin/        AdminOwnersPage (/admin/owners — create,
+                      disable, re-enable OWNER accounts)     [S5] [ADMIN]
       components/
       lib/            api-client.ts (same-origin credentials: include,
                       Web Locks single-flight refresh)       [P1],
                       venue-api.ts (courts, settings, availability) [S2],
                       booking-api.ts (book, mine, detail, proof FormData,
-                      cancel, owner payments & proof blob)   [S3, S4]
+                      cancel, owner bookings/payments, walk-ins, blocks,
+                      no-show, proof blob)                   [S3-S5],
+                      admin-api.ts (owner account CRUD)      [S5]
   server/             Express + TypeScript REST API
     .env.example
     vitest.config.ts
@@ -46,23 +48,24 @@ pickle-court/
     src/
       app.ts          Express app setup, cookie/CSRF/JSON middleware,
                       /api/health, /api/auth, /api/courts, /api/availability,
-                      /api/bookings, /api/jobs, /api/owner/*, /api/admin/ping
-      server.ts       HTTP entrypoint + graceful shutdown
+                      /api/bookings, /api/jobs, /api/owner/*, /api/admin/*
+      server.ts       HTTP entrypoint, startup catch-up sweep, shutdown
       routes/         auth.ts (/api/auth/*), public.ts (/api/courts,
                       /api/availability), bookings.ts (/api/bookings/*),
-                      jobs.ts (/api/jobs/sweep), owner.ts (/api/owner/*)
+                      jobs.ts (/api/jobs/sweep), owner.ts (/api/owner/*),
+                      admin.ts (/api/admin/*)
       modules/
         auth/         types, password, tokens, cookies, validation,
                       csrf, rate-limit, sessions, guards, service [P1]
-        owners/       owner account management (ADMIN only)  [S5]
+        owners/       validation.ts, service.ts
+                      (create/disable/re-enable OWNER)       [S5]
         courts/       validation.ts, service.ts (CRUD, deactivate warn,
                       reactivate)                            [S2]
         settings/     validation.ts, service.ts (singleton)  [S2]
         availability/ service.ts (venue tz grid, zero PII)   [S2]
         bookings/     types.ts, rules.ts, validation.ts, service.ts
-                      (createOnlineBooking, listMyBookings, getBookingById,
-                      listOwnerBookings, approveBooking, rejectBooking,
-                      cancelBooking, user->court locks, DB-time expiry) [S1, S3-S4]
+                      (online, walk-in, block, cancel, approve, reject,
+                      no-show, owner list, user->court locks) [S1, S3-S5]
         payments/     service.ts (atomic one-time proof upload,
                       Express-only proof streaming)          [S3-S4]
         jobs/         sweep.ts (sleep/restart-safe sweep)    [S3, S5]
@@ -70,11 +73,12 @@ pickle-court/
                       storage.ts (magic-byte check + private Supabase REST)
     tests/
       unit/           auth.test.ts, time.test.ts, slice2.test.ts,
-                      slice3.test.ts, slice4.test.ts
+                      slice3.test.ts, slice4.test.ts, slice5.test.ts
       integration/    auth/auth.integration.test.ts,
                       bookings/bookings.integration.test.ts,
                       slice2/slice2.integration.test.ts,
                       slice3/slice3.integration.test.ts,
-                      slice4/slice4.integration.test.ts (pickle_test)
+                      slice4/slice4.integration.test.ts,
+                      slice5/slice5.integration.test.ts (pickle_test)
   tests/
     e2e/

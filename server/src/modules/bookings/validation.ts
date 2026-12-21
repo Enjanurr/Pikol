@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseDateString } from '../../lib/time.js';
 
 export const bookingIdParamSchema = z.string().uuid('Invalid booking ID.');
 
@@ -44,19 +45,64 @@ export const rejectBookingSchema = z.object({
     .max(500, 'Rejection reason must be at most 500 characters.'),
 });
 
-export const ownerBookingsQuerySchema = z.object({
-  status: z
-    .enum(['PENDING', 'CONFIRMED', 'COMPLETED', 'NO_SHOW', 'CANCELLED', 'EXPIRED'])
-    .optional(),
-  proof_submitted: z
-    .enum(['true', 'false'])
-    .transform((val) => val === 'true')
-    .optional(),
-  court_id: z.string().uuid('Invalid court_id.').optional(),
-  kind: z.enum(['ONLINE', 'WALK_IN', 'BLOCK']).optional(),
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(25),
+const venueDateParamSchema = z
+  .string()
+  .trim()
+  .refine((value) => parseDateString(value) !== null, 'Date must be a valid YYYY-MM-DD value.');
+
+export const ownerBookingsQuerySchema = z
+  .object({
+    status: z
+      .enum(['PENDING', 'CONFIRMED', 'COMPLETED', 'NO_SHOW', 'CANCELLED', 'EXPIRED'])
+      .optional(),
+    proof_submitted: z
+      .enum(['true', 'false'])
+      .transform((val) => val === 'true')
+      .optional(),
+    court_id: z.string().uuid('Invalid court_id.').optional(),
+    kind: z.enum(['ONLINE', 'WALK_IN', 'BLOCK']).optional(),
+    date_from: venueDateParamSchema.optional(),
+    date_to: venueDateParamSchema.optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+  })
+  .refine((q) => !q.date_from || !q.date_to || q.date_from <= q.date_to, {
+    message: 'date_to must be on or after date_from.',
+  });
+
+export const createWalkInSchema = z.object({
+  court_id: z.string().uuid('Valid court_id is required.'),
+  start_at: isoTimestampSchema,
+  end_at: isoTimestampSchema,
+  guest_name: z
+    .string()
+    .trim()
+    .min(1, 'Guest name is required.')
+    .max(120, 'Guest name must be at most 120 characters.'),
+  guest_phone: z
+    .string()
+    .trim()
+    .max(30, 'Guest phone must be at most 30 characters.')
+    .optional()
+    .nullable()
+    .transform((val) => {
+      if (!val) return null;
+      return val;
+    }),
+});
+
+export const createBlockSchema = z.object({
+  court_id: z.string().uuid('Valid court_id is required.'),
+  start_at: isoTimestampSchema,
+  end_at: isoTimestampSchema,
+  note: z
+    .string()
+    .trim()
+    .min(1, 'Block reason is required.')
+    .max(500, 'Block reason must be at most 500 characters.'),
 });
 
 export type CreateBookingRequest = z.infer<typeof createBookingSchema>;
 export type OwnerBookingsQuery = z.infer<typeof ownerBookingsQuerySchema>;
+export type CreateWalkInRequest = z.infer<typeof createWalkInSchema>;
+export type CreateBlockRequest = z.infer<typeof createBlockSchema>;

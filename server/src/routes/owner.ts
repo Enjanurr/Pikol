@@ -8,12 +8,17 @@ import type { ProofStorage } from '../lib/storage.js';
 import { requireAuth } from '../modules/auth/guards.js';
 import {
   approveBooking,
+  createBlockBooking,
+  createWalkInBooking,
   listOwnerBookings,
+  markBookingNoShow,
   rejectBooking,
 } from '../modules/bookings/service.js';
 import { BookingError } from '../modules/bookings/types.js';
 import {
   bookingIdParamSchema,
+  createBlockSchema,
+  createWalkInSchema,
   ownerBookingsQuerySchema,
   rejectBookingSchema,
 } from '../modules/bookings/validation.js';
@@ -234,6 +239,89 @@ export function createOwnerRouter(deps: OwnerRouterDeps): Router {
         },
         bodyParsed.data.reason,
       );
+      res.status(200).json(result);
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.post('/walk-ins', async (req, res, next) => {
+    try {
+      const parsed = createWalkInSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(422).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid walk-in details.',
+        });
+        return;
+      }
+
+      const result = await createWalkInBooking(
+        deps.pool,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        {
+          courtId: parsed.data.court_id,
+          startAt: parsed.data.start_at,
+          endAt: parsed.data.end_at,
+          guestName: parsed.data.guest_name,
+          guestPhone: parsed.data.guest_phone,
+        },
+      );
+      res.status(201).json(result);
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.post('/blocks', async (req, res, next) => {
+    try {
+      const parsed = createBlockSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(422).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid block details.',
+        });
+        return;
+      }
+
+      const result = await createBlockBooking(
+        deps.pool,
+        { id: req.authUser!.id, role: req.authUser!.role },
+        {
+          courtId: parsed.data.court_id,
+          startAt: parsed.data.start_at,
+          endAt: parsed.data.end_at,
+          note: parsed.data.note,
+        },
+      );
+      res.status(201).json(result);
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.post('/bookings/:id/no-show', async (req, res, next) => {
+    try {
+      const idParsed = bookingIdParamSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(422).json({ error: 'Invalid booking ID.' });
+        return;
+      }
+
+      const result = await markBookingNoShow(deps.pool, idParsed.data, {
+        id: req.authUser!.id,
+        role: req.authUser!.role,
+      });
       res.status(200).json(result);
     } catch (err) {
       if (err instanceof BookingError) {

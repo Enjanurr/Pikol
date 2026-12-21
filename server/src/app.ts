@@ -4,7 +4,7 @@ import type { Pool } from 'pg';
 import type { RuntimeConfig } from './lib/env.js';
 import { createProofStorageFromConfig, type ProofStorage } from './lib/storage.js';
 import { createCsrfMiddleware } from './modules/auth/csrf.js';
-import { requireAuth } from './modules/auth/guards.js';
+import { createAdminRouter } from './routes/admin.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createBookingsRouter } from './routes/bookings.js';
 import { createJobsRouter } from './routes/jobs.js';
@@ -59,13 +59,7 @@ export function createApp(options: CreateAppOptions): Express {
     createOwnerRouter({ pool: options.pool, config: options.config, proofStorage }),
   );
 
-  app.get(
-    '/api/admin/ping',
-    requireAuth(['ADMIN'], { pool: options.pool, config: options.config }),
-    (_req, res) => {
-      res.json({ ok: true, scope: 'admin' });
-    },
-  );
+  app.use('/api/admin', createAdminRouter({ pool: options.pool, config: options.config }));
 
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     if (

@@ -6,7 +6,7 @@ import {
   parseTimeToHour,
 } from '../../lib/time.js';
 import type { Role } from '../auth/types.js';
-import { BookingError, type BookingStatus, type VenueSettings } from './types.js';
+import { BookingError, type BookingKind, type BookingStatus, type VenueSettings } from './types.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -52,6 +52,90 @@ export function canCancelBooking(
     return dbNow.getTime() <= booking.start_at.getTime() - cancelCutoffHours * HOUR_MS;
   }
   return false;
+}
+
+export function canMarkNoShow(
+  booking: {
+    kind: BookingKind;
+    status: BookingStatus;
+    start_at: Date;
+    end_at: Date;
+    expires_at: Date | null;
+  },
+  dbNow: Date,
+  noShowGraceMin: number,
+): boolean {
+  if (booking.kind !== 'ONLINE' && booking.kind !== 'WALK_IN') {
+    return false;
+  }
+  const effective = getEffectiveBookingStatus(booking, dbNow);
+  if (effective !== 'CONFIRMED' && effective !== 'COMPLETED') {
+    return false;
+  }
+  return dbNow.getTime() >= booking.start_at.getTime() + noShowGraceMin * 60_000;
+}
+
+export function validateStaffSlotRules(input: {
+  startAt: Date;
+  endAt: Date;
+  dbNow: Date;
+  settings: VenueSettings;
+  maxHours?: number;
+}): { hours: number } {
+  const { startAt, endAt, dbNow, settings, maxHours } = input;
+
+  if (!Number.isFinite(startAt.getTime()) || !Number.isFinite(endAt.getTime())) {
+    throw new BookingError(422, 'Start and end times must be valid timestamps.');
+  }
+  if (endAt.getTime() <= startAt.getTime()) {
+    throw new BookingError(422, 'End time must be after start time.');
+  }
+  if (!isWholeHourInstant(startAt) || !isWholeHourInstant(endAt)) {
+    throw new BookingError(422, 'Start and end times must be on whole-hour boundaries.');
+  }
+
+  const diffMs = endAt.getTime() - startAt.getTime();
+  if (diffMs % HOUR_MS !== 0) {
+    throw new BookingError(422, 'Duration must be a whole number of hours.');
+  }
+  const hours = diffMs / HOUR_MS;
+  if (hours < 1) {
+    throw new BookingError(422, 'Duration must be at least 1 hour.');
+  }
+  if (maxHours !== undefined && hours > maxHours) {
+    throw new BookingError(
+      422,
+      `Duration must be between 1 and ${maxHours} consecutive hours.`,
+    );
+  }
+
+  if (!isValidWholeHourTimezone(settings.timezone)) {
+    throw new BookingError(422, 'Venue timezone configuration is invalid.');
+  }
+
+  const startLocal = getVenueLocalParts(startAt, settings.timezone);
+  const endLocal = getVenueLocalParts(endAt, settings.timezone);
+
+  if (startLocal.date !== endLocal.date) {
+    throw new BookingError(422, 'Walk-ins and blocks cannot cross midnight in the venue timezone.');
+  }
+
+  const openHour = parseTimeToHour(settings.open_time);
+  const closeHour = parseTimeToHour(settings.close_time);
+  if (startLocal.hour < openHour || endLocal.hour > closeHour) {
+    throw new BookingError(
+      422,
+      `Slots must be within venue hours (${String(openHour).padStart(2, '0')}:00–${String(closeHour).padStart(2, '0')}:00).`,
+    );
+  }
+
+  // Staff may book or block the current hour (e.g. walk-in after NO_SHOW), never already-ended hours.
+  const currentHourFloorMs = Math.floor(dbNow.getTime() / HOUR_MS) * HOUR_MS;
+  if (startAt.getTime() < currentHourFloorMs) {
+    throw new BookingError(422, 'Cannot book or block a past time slot.');
+  }
+
+  return { hours };
 }
 
 export function validateOnlineBookingRules(input: {

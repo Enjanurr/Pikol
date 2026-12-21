@@ -1,10 +1,13 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { withTransaction } from '../../lib/db.js';
+import { addDaysToDateString, venueDateHourToUtc } from '../../lib/time.js';
 import type { Role } from '../auth/types.js';
 import {
   canCancelBooking,
+  canMarkNoShow,
   getEffectiveBookingStatus,
   validateOnlineBookingRules,
+  validateStaffSlotRules,
 } from './rules.js';
 import type { OwnerBookingsQuery } from './validation.js';
 import {
@@ -47,6 +50,7 @@ export interface OwnerBookingView extends SafeBookingView {
   note: string | null;
   cancelled_at: string | null;
   cancelled_by: string | null;
+  can_mark_no_show: boolean;
 }
 
 interface JoinedBookingRow {
@@ -471,15 +475,19 @@ export async function listOwnerBookings(
   timezone: string;
   currency: string;
   cancel_cutoff_hours: number;
+  no_show_grace_min: number;
   server_now: string;
 }> {
   const settingsRes = await pool.query<{
     timezone: string;
     currency: string;
     cancel_cutoff_hours: number;
+    no_show_grace_min: number;
     db_now: Date;
   }>(
-    `SELECT timezone, currency, cancel_cutoff_hours, now() AS db_now FROM public.venue_settings WHERE id = 1`,
+    `SELECT timezone, currency, cancel_cutoff_hours, no_show_grace_min, now() AS db_now
+     FROM public.venue_settings
+     WHERE id = 1`,
   );
   const meta = settingsRes.rows[0];
   if (!meta) {
@@ -519,6 +527,16 @@ export async function listOwnerBookings(
   if (filters.kind) {
     params.push(filters.kind);
     conditions.push(`b.kind = $${params.length}`);
+  }
+
+  if (filters.date_from) {
+    params.push(venueDateHourToUtc(filters.date_from, 0, meta.timezone));
+    conditions.push(`b.start_at >= $${params.length}`);
+  }
+
+  if (filters.date_to) {
+    params.push(venueDateHourToUtc(addDaysToDateString(filters.date_to, 1), 0, meta.timezone));
+    conditions.push(`b.start_at < $${params.length}`);
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -590,6 +608,7 @@ export async function listOwnerBookings(
       note: row.note,
       cancelled_at: row.cancelled_at ? row.cancelled_at.toISOString() : null,
       cancelled_by: row.cancelled_by,
+      can_mark_no_show: canMarkNoShow(row, meta.db_now, meta.no_show_grace_min),
     })),
     total,
     page,
@@ -597,6 +616,7 @@ export async function listOwnerBookings(
     timezone: meta.timezone,
     currency: meta.currency,
     cancel_cutoff_hours: meta.cancel_cutoff_hours,
+    no_show_grace_min: meta.no_show_grace_min,
     server_now: meta.db_now.toISOString(),
   };
 }
@@ -794,6 +814,269 @@ export async function cancelBooking(
     throw new BookingError(
       409,
       `Booking is already ${effective.toLowerCase()} and cannot be cancelled.`,
+    );
+  }
+
+  return await getBookingById(pool, bookingId, actor);
+}
+
+async function lockActiveCourtAndSettings(
+  client: PoolClient,
+  courtId: string,
+): Promise<{ court: CourtRecord; settings: VenueSettings; dbNow: Date }> {
+  const courtSettingsRes = await client.query<
+    CourtRecord & {
+      s_id: number | null;
+      timezone: string;
+      open_time: string;
+      close_time: string;
+      currency: string;
+      booking_window_days: number;
+      lead_cutoff_min: number;
+      cancel_cutoff_hours: number;
+      hold_minutes: number;
+      review_window_hours: number;
+      no_show_grace_min: number;
+      max_hours_per_booking: number;
+      max_pending_per_user: number;
+      proof_required: boolean;
+      s_updated_at: Date;
+      db_now: Date;
+    }
+  >(
+    `SELECT
+       c.id, c.name, c.type, c.hourly_rate, c.is_active, c.sort_order, c.created_at,
+       s.id AS s_id, s.timezone, s.open_time, s.close_time, s.currency,
+       s.booking_window_days, s.lead_cutoff_min, s.cancel_cutoff_hours,
+       s.hold_minutes, s.review_window_hours, s.no_show_grace_min,
+       s.max_hours_per_booking, s.max_pending_per_user, s.proof_required,
+       s.updated_at AS s_updated_at, now() AS db_now
+     FROM public.courts c
+     LEFT JOIN public.venue_settings s ON s.id = 1
+     WHERE c.id = $1
+     FOR UPDATE OF c`,
+    [courtId],
+  );
+  const courtRow = courtSettingsRes.rows[0];
+  if (!courtRow) {
+    throw new BookingError(404, 'Court not found.');
+  }
+  if (!courtRow.is_active) {
+    throw new BookingError(422, 'This court is inactive and cannot be booked.');
+  }
+  if (courtRow.s_id === null) {
+    throw new Error('Venue settings row (id = 1) is missing.');
+  }
+
+  // Expire overdue PENDING holds on this locked court (sleep/restart-safe; no sweep required).
+  await client.query(
+    `UPDATE public.bookings
+     SET status = 'EXPIRED', updated_at = now()
+     WHERE court_id = $1 AND status = 'PENDING' AND expires_at <= now()`,
+    [courtRow.id],
+  );
+
+  return {
+    court: {
+      id: courtRow.id,
+      name: courtRow.name,
+      type: courtRow.type,
+      hourly_rate: courtRow.hourly_rate,
+      is_active: courtRow.is_active,
+      sort_order: courtRow.sort_order,
+      created_at: courtRow.created_at,
+    },
+    settings: {
+      id: courtRow.s_id,
+      timezone: courtRow.timezone,
+      open_time: courtRow.open_time,
+      close_time: courtRow.close_time,
+      currency: courtRow.currency,
+      booking_window_days: courtRow.booking_window_days,
+      lead_cutoff_min: courtRow.lead_cutoff_min,
+      cancel_cutoff_hours: courtRow.cancel_cutoff_hours,
+      hold_minutes: courtRow.hold_minutes,
+      review_window_hours: courtRow.review_window_hours,
+      no_show_grace_min: courtRow.no_show_grace_min,
+      max_hours_per_booking: courtRow.max_hours_per_booking,
+      max_pending_per_user: courtRow.max_pending_per_user,
+      proof_required: courtRow.proof_required,
+      updated_at: courtRow.s_updated_at,
+    },
+    dbNow: courtRow.db_now,
+  };
+}
+
+export async function createWalkInBooking(
+  pool: Pool,
+  actor: { id: string; role: Role },
+  input: {
+    courtId: string;
+    startAt: Date | string;
+    endAt: Date | string;
+    guestName: string;
+    guestPhone?: string | null;
+  },
+): Promise<BookingDetailResult> {
+  if (actor.role !== 'OWNER' && actor.role !== 'ADMIN') {
+    throw new BookingError(403, 'Only owner or admin accounts can create walk-in bookings.');
+  }
+
+  const startAt = parseTimestamp(input.startAt, 'Start time');
+  const endAt = parseTimestamp(input.endAt, 'End time');
+  const guestName = input.guestName.trim();
+  if (!guestName) {
+    throw new BookingError(422, 'Guest name is required.');
+  }
+  const guestPhone = input.guestPhone?.trim() || null;
+
+  let insertedId: string;
+  try {
+    insertedId = await withTransaction(pool, async (client) => {
+      const { court, settings, dbNow } = await lockActiveCourtAndSettings(client, input.courtId);
+      const { hours } = validateStaffSlotRules({
+        startAt,
+        endAt,
+        dbNow,
+        settings,
+        maxHours: settings.max_hours_per_booking,
+      });
+
+      const totalPrice = court.hourly_rate * hours;
+      const insertRes = await client.query<{ id: string }>(
+        `INSERT INTO public.bookings (
+           court_id, user_id, kind, status, start_at, end_at,
+           total_price, guest_name, guest_phone, created_by
+         )
+         VALUES ($1, NULL, 'WALK_IN', 'CONFIRMED', $2, $3, $4, $5, $6, $7)
+         RETURNING id`,
+        [court.id, startAt, endAt, totalPrice, guestName, guestPhone, actor.id],
+      );
+      return insertRes.rows[0].id;
+    });
+  } catch (err) {
+    if (err instanceof BookingError) throw err;
+    if (getPgErrorCode(err) === '23P01') {
+      throw new BookingError(409, 'Selected time slot is already taken.');
+    }
+    throw err;
+  }
+
+  return await getBookingById(pool, insertedId, actor);
+}
+
+export async function createBlockBooking(
+  pool: Pool,
+  actor: { id: string; role: Role },
+  input: {
+    courtId: string;
+    startAt: Date | string;
+    endAt: Date | string;
+    note: string;
+  },
+): Promise<BookingDetailResult> {
+  if (actor.role !== 'OWNER' && actor.role !== 'ADMIN') {
+    throw new BookingError(403, 'Only owner or admin accounts can create maintenance blocks.');
+  }
+
+  const startAt = parseTimestamp(input.startAt, 'Start time');
+  const endAt = parseTimestamp(input.endAt, 'End time');
+  const note = input.note.trim();
+  if (!note) {
+    throw new BookingError(422, 'Block reason is required.');
+  }
+
+  let insertedId: string;
+  try {
+    insertedId = await withTransaction(pool, async (client) => {
+      const { court, settings, dbNow } = await lockActiveCourtAndSettings(client, input.courtId);
+      validateStaffSlotRules({
+        startAt,
+        endAt,
+        dbNow,
+        settings,
+      });
+
+      const insertRes = await client.query<{ id: string }>(
+        `INSERT INTO public.bookings (
+           court_id, user_id, kind, status, start_at, end_at,
+           total_price, note, created_by
+         )
+         VALUES ($1, NULL, 'BLOCK', 'CONFIRMED', $2, $3, 0, $4, $5)
+         RETURNING id`,
+        [court.id, startAt, endAt, note, actor.id],
+      );
+      return insertRes.rows[0].id;
+    });
+  } catch (err) {
+    if (err instanceof BookingError) throw err;
+    if (getPgErrorCode(err) === '23P01') {
+      throw new BookingError(409, 'Selected time slot is already taken.');
+    }
+    throw err;
+  }
+
+  return await getBookingById(pool, insertedId, actor);
+}
+
+export async function markBookingNoShow(
+  pool: Pool,
+  bookingId: string,
+  actor: { id: string; role: Role },
+): Promise<BookingDetailResult> {
+  if (actor.role !== 'OWNER' && actor.role !== 'ADMIN') {
+    throw new BookingError(403, 'Only owner or admin accounts can mark no-shows.');
+  }
+
+  const updateRes = await pool.query<{ id: string }>(
+    `UPDATE public.bookings b
+     SET status = 'NO_SHOW',
+         updated_at = now()
+     WHERE b.id = $1
+       AND b.kind IN ('ONLINE', 'WALK_IN')
+       AND b.status IN ('CONFIRMED', 'COMPLETED')
+       AND now() >= b.start_at + ((SELECT no_show_grace_min FROM public.venue_settings WHERE id = 1) * interval '1 minute')
+     RETURNING b.id`,
+    [bookingId],
+  );
+
+  if ((updateRes.rowCount ?? 0) !== 1) {
+    const checkRes = await pool.query<{
+      kind: BookingKind;
+      status: BookingStatus;
+      start_at: Date;
+      end_at: Date;
+      expires_at: Date | null;
+      no_show_grace_min: number;
+      db_now: Date;
+    }>(
+      `SELECT
+         b.kind,
+         b.status,
+         b.start_at,
+         b.end_at,
+         b.expires_at,
+         s.no_show_grace_min,
+         now() AS db_now
+       FROM public.bookings b
+       JOIN public.venue_settings s ON s.id = 1
+       WHERE b.id = $1`,
+      [bookingId],
+    );
+    const current = checkRes.rows[0];
+    if (!current) {
+      throw new BookingError(404, 'Booking not found.');
+    }
+    if (current.kind === 'BLOCK') {
+      throw new BookingError(409, 'Maintenance blocks cannot be marked as no-show.');
+    }
+    const effective = getEffectiveBookingStatus(current, current.db_now);
+    if (effective !== 'CONFIRMED' && effective !== 'COMPLETED') {
+      throw new BookingError(409, `Booking cannot be marked as no-show from status ${effective}.`);
+    }
+    throw new BookingError(
+      422,
+      `No-show can only be marked at least ${current.no_show_grace_min} minutes after booking start.`,
     );
   }
 

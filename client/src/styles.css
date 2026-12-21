@@ -640,3 +640,43 @@ body {
   border-radius: 8px;
   object-fit: contain;
 }
+
+.field select {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.95rem;
+  border: 1px solid #c3d1c9;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #14211b;
+}
+
+.field select:focus {
+  outline: 2px solid #0d5c3e;
+  outline-offset: 1px;
+  border-color: #0d5c3e;
+}
+
+.ops-forms-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.filter-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.75rem;
+  align-items: end;
+  margin-bottom: 1rem;
+}
+
+.pagination-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  flex-wrap: wrap;
+}
