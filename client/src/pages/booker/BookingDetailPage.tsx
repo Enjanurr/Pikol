@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
 import {
+  cancelBooking,
   fetchBookingById,
   formatVenueRange,
   uploadBookingProof,
@@ -35,6 +36,11 @@ export function BookingDetailPage() {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelNotice, setCancelNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -92,6 +98,28 @@ export function BookingDetailPage() {
     }
   };
 
+  const handleCancel = async () => {
+    if (!detail) return;
+    setCancelling(true);
+    setCancelError(null);
+    setCancelNotice(null);
+    try {
+      const res = await cancelBooking(detail.booking.id);
+      setDetail(res);
+      setServerOffsetMs(Date.parse(res.server_now) - Date.now());
+      setConfirmCancel(false);
+      setCancelNotice('Booking cancelled. The slot is now open again.');
+    } catch (err) {
+      setCancelError(err instanceof ApiError ? err.message : 'Unable to cancel booking.');
+      if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
+        setConfirmCancel(false);
+        await load();
+      }
+    } finally {
+      setCancelling(false);
+    }
+  };
+
   if (loading) {
     return (
       <section className="card status-card" aria-busy="true">
@@ -136,6 +164,21 @@ export function BookingDetailPage() {
       {uploadError && (
         <div className="alert alert-error" role="alert">
           {uploadError}
+        </div>
+      )}
+      {cancelNotice && (
+        <div className="alert alert-success" role="status">
+          {cancelNotice}
+        </div>
+      )}
+      {cancelError && (
+        <div className="alert alert-error" role="alert">
+          {cancelError}
+        </div>
+      )}
+      {booking.status === 'CANCELLED' && booking.rejection_reason && (
+        <div className="alert alert-error" role="alert">
+          <strong>Payment proof rejected:</strong> {booking.rejection_reason}
         </div>
       )}
 
@@ -235,6 +278,48 @@ export function BookingDetailPage() {
             </small>
           </form>
         )}
+
+      {booking.can_cancel && (
+        <div className="inline-confirm-box" style={{ marginTop: '1rem' }}>
+          {confirmCancel ? (
+            <>
+              <p className="field-hint" style={{ margin: '0 0 0.5rem' }}>
+                Cancel this booking and reopen the slot?
+              </p>
+              <div className="actions-row">
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={cancelling}
+                  onClick={() => void handleCancel()}
+                >
+                  {cancelling ? 'Cancelling...' : 'Confirm cancel'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={cancelling}
+                  onClick={() => setConfirmCancel(false)}
+                >
+                  Keep booking
+                </button>
+              </div>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => {
+                setCancelError(null);
+                setCancelNotice(null);
+                setConfirmCancel(true);
+              }}
+            >
+              Cancel booking
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="actions-row" style={{ marginTop: '1.25rem' }}>
         {user?.role === 'BOOKER' && (

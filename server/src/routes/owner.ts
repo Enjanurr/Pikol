@@ -1,20 +1,36 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { Router } from 'express';
 import type { Pool } from 'pg';
 import type { RuntimeConfig } from '../lib/env.js';
+import type { ProofStorage } from '../lib/storage.js';
 import { requireAuth } from '../modules/auth/guards.js';
+import {
+  approveBooking,
+  listOwnerBookings,
+  rejectBooking,
+} from '../modules/bookings/service.js';
 import { BookingError } from '../modules/bookings/types.js';
+import {
+  bookingIdParamSchema,
+  ownerBookingsQuerySchema,
+  rejectBookingSchema,
+} from '../modules/bookings/validation.js';
 import { createCourt, listAllCourts, updateCourt } from '../modules/courts/service.js';
 import {
   courtIdParamSchema,
   createCourtSchema,
   patchCourtSchema,
 } from '../modules/courts/validation.js';
+import { getPaymentProofStream } from '../modules/payments/service.js';
 import { getVenueSettings, updateVenueSettings } from '../modules/settings/service.js';
 import { patchSettingsSchema } from '../modules/settings/validation.js';
 
 export interface OwnerRouterDeps {
   pool: Pool;
   config: RuntimeConfig;
+  proofStorage: ProofStorage;
 }
 
 export function createOwnerRouter(deps: OwnerRouterDeps): Router {
@@ -109,6 +125,116 @@ export function createOwnerRouter(deps: OwnerRouterDeps): Router {
 
       const settings = await updateVenueSettings(deps.pool, parsed.data);
       res.json({ settings });
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.get('/bookings', async (req, res, next) => {
+    try {
+      const parsed = ownerBookingsQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        res.status(422).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid booking filter parameters.',
+        });
+        return;
+      }
+
+      const data = await listOwnerBookings(deps.pool, parsed.data, req.authUser!.role);
+      res.json(data);
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.get('/bookings/:id/proof', async (req, res, next) => {
+    try {
+      const idParsed = bookingIdParamSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(422).json({ error: 'Invalid booking ID.' });
+        return;
+      }
+
+      const stream = await getPaymentProofStream(deps.pool, deps.proofStorage, idParsed.data, {
+        id: req.authUser!.id,
+        role: req.authUser!.role,
+      });
+
+      res.setHeader('Content-Type', stream.contentType);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', 'inline');
+
+      await pipeline(Readable.fromWeb(stream.body as unknown as NodeReadableStream), res);
+    } catch (err) {
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.post('/bookings/:id/approve', async (req, res, next) => {
+    try {
+      const idParsed = bookingIdParamSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(422).json({ error: 'Invalid booking ID.' });
+        return;
+      }
+
+      const result = await approveBooking(deps.pool, idParsed.data, {
+        id: req.authUser!.id,
+        role: req.authUser!.role,
+      });
+      res.status(200).json(result);
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.post('/bookings/:id/reject', async (req, res, next) => {
+    try {
+      const idParsed = bookingIdParamSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(422).json({ error: 'Invalid booking ID.' });
+        return;
+      }
+
+      const bodyParsed = rejectBookingSchema.safeParse(req.body);
+      if (!bodyParsed.success) {
+        res.status(422).json({
+          error: bodyParsed.error.issues[0]?.message ?? 'Rejection reason is required.',
+        });
+        return;
+      }
+
+      const result = await rejectBooking(
+        deps.pool,
+        idParsed.data,
+        {
+          id: req.authUser!.id,
+          role: req.authUser!.role,
+        },
+        bodyParsed.data.reason,
+      );
+      res.status(200).json(result);
     } catch (err) {
       if (err instanceof BookingError) {
         res.status(err.statusCode).json({ error: err.message });

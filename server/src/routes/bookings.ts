@@ -6,6 +6,7 @@ import { MAX_PROOF_BYTES, type ProofStorage } from '../lib/storage.js';
 import { requireAuth } from '../modules/auth/guards.js';
 import { createBookingCreateLimiter } from '../modules/auth/rate-limit.js';
 import {
+  cancelBooking,
   createOnlineBooking,
   getBookingById,
   listMyBookings,
@@ -179,6 +180,32 @@ export function createBookingsRouter(deps: BookingsRouterDeps): Router {
           },
         );
 
+        res.status(200).json(result);
+      } catch (err) {
+        if (err instanceof BookingError) {
+          res.status(err.statusCode).json({ error: err.message });
+          return;
+        }
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/:id/cancel',
+    requireAuth(['BOOKER', 'OWNER', 'ADMIN'], authDeps),
+    async (req, res, next) => {
+      try {
+        const idParsed = bookingIdParamSchema.safeParse(req.params.id);
+        if (!idParsed.success) {
+          res.status(422).json({ error: 'Invalid booking ID.' });
+          return;
+        }
+
+        const result = await cancelBooking(deps.pool, idParsed.data, {
+          id: req.authUser!.id,
+          role: req.authUser!.role,
+        });
         res.status(200).json(result);
       } catch (err) {
         if (err instanceof BookingError) {

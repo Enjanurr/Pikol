@@ -5,6 +5,7 @@ import {
   isWholeHourInstant,
   parseTimeToHour,
 } from '../../lib/time.js';
+import type { Role } from '../auth/types.js';
 import { BookingError, type BookingStatus, type VenueSettings } from './types.js';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -32,6 +33,25 @@ export function isBookingBlockingSlot(
 ): boolean {
   const effective = getEffectiveBookingStatus(booking, dbNow);
   return effective === 'PENDING' || effective === 'CONFIRMED' || effective === 'COMPLETED';
+}
+
+export function canCancelBooking(
+  booking: { status: BookingStatus; start_at: Date; end_at: Date; expires_at: Date | null },
+  actorRole: Role,
+  dbNow: Date,
+  cancelCutoffHours: number,
+): boolean {
+  const effective = getEffectiveBookingStatus(booking, dbNow);
+  if (effective === 'PENDING') {
+    return true;
+  }
+  if (effective === 'CONFIRMED') {
+    if (actorRole === 'OWNER' || actorRole === 'ADMIN') {
+      return true;
+    }
+    return dbNow.getTime() <= booking.start_at.getTime() - cancelCutoffHours * HOUR_MS;
+  }
+  return false;
 }
 
 export function validateOnlineBookingRules(input: {

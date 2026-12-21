@@ -24,13 +24,27 @@ export interface SafeBookingView {
   proof_submitted_at: string | null;
   payment_reference: string | null;
   rejection_reason: string | null;
+  can_cancel: boolean;
   created_at: string;
+}
+
+export interface OwnerBookingView extends SafeBookingView {
+  user_id: string | null;
+  booker_name: string | null;
+  booker_email: string | null;
+  booker_phone: string | null;
+  guest_name: string | null;
+  guest_phone: string | null;
+  note: string | null;
+  cancelled_at: string | null;
+  cancelled_by: string | null;
 }
 
 export interface BookingDetailResponse {
   booking: SafeBookingView;
   timezone: string;
   currency: string;
+  cancel_cutoff_hours: number;
   server_now: string;
 }
 
@@ -42,6 +56,18 @@ export interface MyBookingsResponse {
   bookings: SafeBookingView[];
   timezone: string;
   currency: string;
+  cancel_cutoff_hours: number;
+  server_now: string;
+}
+
+export interface OwnerBookingsResponse {
+  bookings: OwnerBookingView[];
+  total: number;
+  page: number;
+  limit: number;
+  timezone: string;
+  currency: string;
+  cancel_cutoff_hours: number;
   server_now: string;
 }
 
@@ -108,6 +134,79 @@ export async function uploadBookingProof(
     throw new ApiError(res.status, await readError(res, 'Failed to upload payment proof.'));
   }
   return (await res.json()) as { booking: SafeBookingView; server_now: string };
+}
+
+export async function cancelBooking(bookingId: string): Promise<BookingDetailResponse> {
+  const res = await apiFetch(`/api/bookings/${encodeURIComponent(bookingId)}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res, 'Failed to cancel booking.'));
+  }
+  return (await res.json()) as BookingDetailResponse;
+}
+
+export async function fetchOwnerBookings(params?: {
+  status?: BookingStatus;
+  proof_submitted?: boolean;
+  court_id?: string;
+  kind?: BookingKind;
+  page?: number;
+  limit?: number;
+}): Promise<OwnerBookingsResponse> {
+  const search = new URLSearchParams();
+  if (params?.status) search.set('status', params.status);
+  if (params?.proof_submitted !== undefined) {
+    search.set('proof_submitted', String(params.proof_submitted));
+  }
+  if (params?.court_id) search.set('court_id', params.court_id);
+  if (params?.kind) search.set('kind', params.kind);
+  if (params?.page !== undefined) search.set('page', String(params.page));
+  if (params?.limit !== undefined) search.set('limit', String(params.limit));
+
+  const query = search.toString();
+  const path = query ? `/api/owner/bookings?${query}` : '/api/owner/bookings';
+  const res = await apiFetch(path, { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res, 'Failed to load bookings.'));
+  }
+  return (await res.json()) as OwnerBookingsResponse;
+}
+
+export async function fetchOwnerProofBlob(bookingId: string): Promise<Blob> {
+  const res = await apiFetch(`/api/owner/bookings/${encodeURIComponent(bookingId)}/proof`, {
+    method: 'GET',
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res, 'Failed to load payment proof image.'));
+  }
+  return await res.blob();
+}
+
+export async function approveOwnerBooking(bookingId: string): Promise<BookingDetailResponse> {
+  const res = await apiFetch(`/api/owner/bookings/${encodeURIComponent(bookingId)}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res, 'Failed to approve booking.'));
+  }
+  return (await res.json()) as BookingDetailResponse;
+}
+
+export async function rejectOwnerBooking(
+  bookingId: string,
+  reason: string,
+): Promise<BookingDetailResponse> {
+  const res = await apiFetch(`/api/owner/bookings/${encodeURIComponent(bookingId)}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res, 'Failed to reject booking.'));
+  }
+  return (await res.json()) as BookingDetailResponse;
 }
 
 export function formatVenueRange(

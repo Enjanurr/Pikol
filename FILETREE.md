@@ -22,16 +22,18 @@ pickle-court/
         public/       AvailabilityPage (/, slot pick), LoginPage, RegisterPage [P1, S2, S3]
         booker/       BookingConfirmPage (/book), BookingDetailPage (/bookings/:id),
                       MyBookingsPage (/my-bookings)          [S3]
-        owner/        OwnerCourtsPage (/owner/courts),
+        owner/        OwnerPaymentsPage (/owner/payments) [S4],
+                      OwnerCourtsPage (/owner/courts),
                       OwnerSettingsPage (/owner/settings) [S2];
-                      payments (S4), bookings, walk-ins, blocks (S5) [OWNER, ADMIN]
+                      bookings, walk-ins, blocks (S5)        [OWNER, ADMIN]
         admin/        owners (create, disable, re-enable)
                       (S5)                                   [ADMIN]
       components/
       lib/            api-client.ts (same-origin credentials: include,
                       Web Locks single-flight refresh)       [P1],
                       venue-api.ts (courts, settings, availability) [S2],
-                      booking-api.ts (book, mine, detail, proof FormData) [S3]
+                      booking-api.ts (book, mine, detail, proof FormData,
+                      cancel, owner payments & proof blob)   [S3, S4]
   server/             Express + TypeScript REST API
     .env.example
     vitest.config.ts
@@ -59,16 +61,20 @@ pickle-court/
         availability/ service.ts (venue tz grid, zero PII)   [S2]
         bookings/     types.ts, rules.ts, validation.ts, service.ts
                       (createOnlineBooking, listMyBookings, getBookingById,
-                      user->court locks, DB-time hold expiry) [S1, S3-S5]
-        payments/     service.ts (atomic one-time proof upload) [S3-S4]
+                      listOwnerBookings, approveBooking, rejectBooking,
+                      cancelBooking, user->court locks, DB-time expiry) [S1, S3-S4]
+        payments/     service.ts (atomic one-time proof upload,
+                      Express-only proof streaming)          [S3-S4]
         jobs/         sweep.ts (sleep/restart-safe sweep)    [S3, S5]
       lib/            db.ts, env.ts, time.ts (whole-hour venue tz helpers),
                       storage.ts (magic-byte check + private Supabase REST)
     tests/
-      unit/           auth.test.ts, time.test.ts, slice2.test.ts, slice3.test.ts
+      unit/           auth.test.ts, time.test.ts, slice2.test.ts,
+                      slice3.test.ts, slice4.test.ts
       integration/    auth/auth.integration.test.ts,
                       bookings/bookings.integration.test.ts,
                       slice2/slice2.integration.test.ts,
-                      slice3/slice3.integration.test.ts (pickle_test)
+                      slice3/slice3.integration.test.ts,
+                      slice4/slice4.integration.test.ts (pickle_test)
   tests/
     e2e/

@@ -582,3 +582,61 @@ body {
   background: #ebeef0;
   color: #536068;
 }
+
+.field textarea {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.95rem;
+  font-family: inherit;
+  border: 1px solid #c3d1c9;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #14211b;
+  resize: vertical;
+}
+
+.field textarea:focus {
+  outline: 2px solid #0d5c3e;
+  outline-offset: 1px;
+  border-color: #0d5c3e;
+}
+
+.inline-confirm {
+  display: inline-flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.inline-confirm-box {
+  padding-top: 0.75rem;
+  border-top: 1px solid #e6eee9;
+}
+
+.review-panel {
+  margin-top: 1rem;
+}
+
+.review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.proof-preview-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+  padding: 0.75rem;
+  background: #f5f8f6;
+  border: 1px solid #d5e0da;
+  border-radius: 10px;
+}
+
+.proof-preview-img {
+  max-width: 100%;
+  max-height: 520px;
+  border-radius: 8px;
+  object-fit: contain;
+}

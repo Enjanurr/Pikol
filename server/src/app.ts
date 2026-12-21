@@ -54,7 +54,10 @@ export function createApp(options: CreateAppOptions): Express {
     }),
   );
   app.use('/api/jobs', createJobsRouter({ pool: options.pool, config: options.config }));
-  app.use('/api/owner', createOwnerRouter({ pool: options.pool, config: options.config }));
+  app.use(
+    '/api/owner',
+    createOwnerRouter({ pool: options.pool, config: options.config, proofStorage }),
+  );
 
   app.get(
     '/api/admin/ping',

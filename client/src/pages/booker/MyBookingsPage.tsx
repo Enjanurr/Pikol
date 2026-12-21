@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../../lib/api-client';
 import {
+  cancelBooking,
   fetchMyBookings,
   formatVenueRange,
   type MyBookingsResponse,
@@ -22,6 +23,10 @@ export function MyBookingsPage() {
   const [data, setData] = useState<MyBookingsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -39,6 +44,26 @@ export function MyBookingsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleConfirmCancel = async (bookingId: string) => {
+    setCancellingId(bookingId);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      await cancelBooking(bookingId);
+      setConfirmCancelId(null);
+      setActionNotice('Booking cancelled. The slot is now open again.');
+      await load();
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Unable to cancel booking.');
+      if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
+        setConfirmCancelId(null);
+        await load();
+      }
+    } finally {
+      setCancellingId(null);
+    }
+  };
 
   const serverNowMs = data ? Date.parse(data.server_now) : Date.now();
   const upcoming = data ? data.bookings.filter((b) => isUpcoming(b, serverNowMs)) : [];
@@ -72,13 +97,51 @@ export function MyBookingsPage() {
                   <span className={`badge status-badge status-${booking.status}`}>
                     {booking.status}
                   </span>
+                  {booking.status === 'CANCELLED' && booking.rejection_reason && (
+                    <div className="field-hint">Rejected: {booking.rejection_reason}</div>
+                  )}
                 </td>
                 <td>
-                  <Link className="btn btn-secondary btn-sm" to={`/bookings/${booking.id}`}>
-                    {booking.status === 'PENDING' && !booking.proof_submitted
-                      ? 'Upload proof'
-                      : 'View status'}
-                  </Link>
+                  <div className="row-actions">
+                    <Link className="btn btn-secondary btn-sm" to={`/bookings/${booking.id}`}>
+                      {booking.status === 'PENDING' && !booking.proof_submitted
+                        ? 'Upload proof'
+                        : 'View status'}
+                    </Link>
+                    {booking.can_cancel &&
+                      (confirmCancelId === booking.id ? (
+                        <div className="inline-confirm">
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={cancellingId === booking.id}
+                            onClick={() => void handleConfirmCancel(booking.id)}
+                          >
+                            {cancellingId === booking.id ? 'Cancelling...' : 'Confirm cancel'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={cancellingId === booking.id}
+                            onClick={() => setConfirmCancelId(null)}
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => {
+                            setActionError(null);
+                            setActionNotice(null);
+                            setConfirmCancelId(booking.id);
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      ))}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -103,6 +166,16 @@ export function MyBookingsPage() {
       {error && (
         <div className="alert alert-error" role="alert">
           {error}
+        </div>
+      )}
+      {actionNotice && (
+        <div className="alert alert-success" role="status">
+          {actionNotice}
+        </div>
+      )}
+      {actionError && (
+        <div className="alert alert-error" role="alert">
+          {actionError}
         </div>
       )}
 

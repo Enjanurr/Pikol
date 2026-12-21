@@ -4,6 +4,7 @@ import { BookingConfirmPage } from './pages/booker/BookingConfirmPage';
 import { BookingDetailPage } from './pages/booker/BookingDetailPage';
 import { MyBookingsPage } from './pages/booker/MyBookingsPage';
 import { OwnerCourtsPage } from './pages/owner/OwnerCourtsPage';
+import { OwnerPaymentsPage } from './pages/owner/OwnerPaymentsPage';
 import { OwnerSettingsPage } from './pages/owner/OwnerSettingsPage';
 import { AvailabilityPage } from './pages/public/AvailabilityPage';
 import { LoginPage } from './pages/public/LoginPage';
@@ -32,6 +33,9 @@ function AppShell() {
             )}
             {isStaff && (
               <>
+                <Link to="/owner/payments" className="nav-link">
+                  Payments
+                </Link>
                 <Link to="/owner/courts" className="nav-link">
                   Courts
                 </Link>
@@ -104,6 +108,14 @@ function AppShell() {
             element={
               <ProtectedRoute allowedRoles={['OWNER', 'ADMIN']}>
                 <Navigate to="/owner/courts" replace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/owner/payments"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'ADMIN']}>
+                <OwnerPaymentsPage />
               </ProtectedRoute>
             }
           />

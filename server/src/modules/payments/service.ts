@@ -4,10 +4,25 @@ import {
   MAX_PROOF_BYTES,
   detectImageType,
   type ProofStorage,
+  type ProofStreamResult,
 } from '../../lib/storage.js';
 import type { Role } from '../auth/types.js';
 import { getBookingById, type SafeBookingView } from '../bookings/service.js';
 import { BookingError, type BookingStatus } from '../bookings/types.js';
+
+const ALLOWED_PROOF_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+function resolveSafeProofContentType(upstreamContentType: string, key: string): string {
+  const normalized = upstreamContentType.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  if (ALLOWED_PROOF_MIME_TYPES.has(normalized)) {
+    return normalized;
+  }
+  const lowerKey = key.toLowerCase();
+  if (lowerKey.endsWith('.jpg') || lowerKey.endsWith('.jpeg')) return 'image/jpeg';
+  if (lowerKey.endsWith('.png')) return 'image/png';
+  if (lowerKey.endsWith('.webp')) return 'image/webp';
+  return 'application/octet-stream';
+}
 
 export interface SubmitPaymentProofInput {
   bookingId: string;
@@ -145,5 +160,31 @@ export async function submitPaymentProof(
   return {
     booking: detail.booking,
     server_now: detail.server_now,
+  };
+}
+
+export async function getPaymentProofStream(
+  pool: Pool,
+  storage: ProofStorage,
+  bookingId: string,
+  actor: { id: string; role: Role },
+): Promise<ProofStreamResult> {
+  if (actor.role !== 'OWNER' && actor.role !== 'ADMIN') {
+    throw new BookingError(403, 'Only owner or admin accounts can view payment proofs.');
+  }
+
+  const res = await pool.query<{ proof_file_key: string | null }>(
+    `SELECT proof_file_key FROM public.bookings WHERE id = $1`,
+    [bookingId],
+  );
+  const key = res.rows[0]?.proof_file_key ?? null;
+  if (!key) {
+    throw new BookingError(404, 'Payment proof not found.');
+  }
+
+  const stream = await storage.getProofStream(key);
+  return {
+    contentType: resolveSafeProofContentType(stream.contentType, key),
+    body: stream.body,
   };
 }
