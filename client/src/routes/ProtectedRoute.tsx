@@ -28,7 +28,7 @@ export function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) 
   if (!allowedRoles.includes(user.role)) {
     return (
       <section className="card status-card" role="alert">
-        <h1>Access denied</h1>
+        <h1>Not authorized</h1>
         <p>Your account ({user.role}) does not have permission to view this page.</p>
         <Link className="btn btn-secondary" to="/">
           Back to home

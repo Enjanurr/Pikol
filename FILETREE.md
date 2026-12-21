@@ -19,16 +19,17 @@ pickle-court/
       context/        AuthContext (in-memory user + BroadcastChannel sync)
       routes/         React Router + ProtectedRoute role guards
       pages/
-        public/       HomePage, LoginPage, RegisterPage [P1];
-                      availability grid [S2]
+        public/       AvailabilityPage (/), LoginPage, RegisterPage [P1, S2]
         booker/       book, hold/status, my-bookings         [S3-S4]
-        owner/        courts, settings (S2), payments (S4),
-                      bookings, walk-ins, blocks (S5)        [OWNER, ADMIN]
+        owner/        OwnerCourtsPage (/owner/courts),
+                      OwnerSettingsPage (/owner/settings) [S2];
+                      payments (S4), bookings, walk-ins, blocks (S5) [OWNER, ADMIN]
         admin/        owners (create, disable, re-enable)
                       (S5)                                   [ADMIN]
       components/
       lib/            api-client.ts (same-origin credentials: include,
-                      Web Locks single-flight refresh)       [P1]
+                      Web Locks single-flight refresh)       [P1],
+                      venue-api.ts (courts, settings, availability) [S2]
   server/             Express + TypeScript REST API
     .env.example
     vitest.config.ts
@@ -40,16 +41,19 @@ pickle-court/
       seed/           index.ts (insert-only OWNER/ADMIN, venue_settings, 3 courts)
     src/
       app.ts          Express app setup, cookie/CSRF/JSON middleware,
-                      /api/health, /api/auth, /api/owner/ping, /api/admin/ping
+                      /api/health, /api/auth, /api/courts, /api/availability,
+                      /api/owner/*, /api/admin/ping
       server.ts       HTTP entrypoint + graceful shutdown
-      routes/         auth.ts (/api/auth/*)
+      routes/         auth.ts (/api/auth/*), public.ts (/api/courts,
+                      /api/availability), owner.ts (/api/owner/*)
       modules/
         auth/         types, password, tokens, cookies, validation,
                       csrf, rate-limit, sessions, guards, service [P1]
         owners/       owner account management (ADMIN only)  [S5]
-        courts/       [S2]
-        settings/     [S2]
-        availability/ [S2]
+        courts/       validation.ts, service.ts (CRUD, deactivate warn,
+                      reactivate)                            [S2]
+        settings/     validation.ts, service.ts (singleton)  [S2]
+        availability/ service.ts (venue tz grid, zero PII)   [S2]
         bookings/     types.ts, rules.ts, service.ts (createOnlineBooking,
                       user->court locks, DB-time hold expiry) [S1, S3-S5]
         payments/     private Supabase Storage upload/stream/review [S3-S4]
@@ -57,8 +61,9 @@ pickle-court/
       lib/            db.ts, env.ts, time.ts (whole-hour venue tz helpers),
                       storage (Supabase private bucket)
     tests/
-      unit/           auth.test.ts, time.test.ts
+      unit/           auth.test.ts, time.test.ts, slice2.test.ts
       integration/    auth/auth.integration.test.ts,
-                      bookings/bookings.integration.test.ts (pickle_test)
+                      bookings/bookings.integration.test.ts,
+                      slice2/slice2.integration.test.ts (pickle_test)
   tests/
     e2e/

@@ -1,20 +1,41 @@
-import { Link, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { HomePage } from './pages/public/HomePage';
+import { OwnerCourtsPage } from './pages/owner/OwnerCourtsPage';
+import { OwnerSettingsPage } from './pages/owner/OwnerSettingsPage';
+import { AvailabilityPage } from './pages/public/AvailabilityPage';
 import { LoginPage } from './pages/public/LoginPage';
 import { RegisterPage } from './pages/public/RegisterPage';
 import { ProtectedRoute } from './routes/ProtectedRoute';
 
 function AppShell() {
   const { user, loading, logout } = useAuth();
+  const isStaff = user?.role === 'OWNER' || user?.role === 'ADMIN';
 
   return (
     <div className="app-shell">
       <header className="site-header">
-        <Link to="/" className="brand">
-          Pickle Court
-        </Link>
-        <nav className="site-nav" aria-label="Main navigation">
+        <div className="header-left">
+          <Link to="/" className="brand">
+            Pickle Court
+          </Link>
+          <nav className="primary-links" aria-label="Venue navigation">
+            <Link to="/" className="nav-link">
+              Availability
+            </Link>
+            {isStaff && (
+              <>
+                <Link to="/owner/courts" className="nav-link">
+                  Courts
+                </Link>
+                <Link to="/owner/settings" className="nav-link">
+                  Settings
+                </Link>
+              </>
+            )}
+          </nav>
+        </div>
+
+        <nav className="site-nav" aria-label="Account navigation">
           {loading ? null : user ? (
             <>
               <span className="nav-user">
@@ -43,17 +64,30 @@ function AppShell() {
 
       <main className="main-content">
         <Routes>
-          <Route path="/" element={<HomePage />} />
+          <Route path="/" element={<AvailabilityPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route
             path="/owner"
             element={
               <ProtectedRoute allowedRoles={['OWNER', 'ADMIN']}>
-                <section className="card status-card">
-                  <h1>Owner Area</h1>
-                  <p>Authorized access confirmed.</p>
-                </section>
+                <Navigate to="/owner/courts" replace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/owner/courts"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'ADMIN']}>
+                <OwnerCourtsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/owner/settings"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'ADMIN']}>
+                <OwnerSettingsPage />
               </ProtectedRoute>
             }
           />

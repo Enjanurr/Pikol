@@ -2,13 +2,14 @@
 
 ## Current
 - Active slice: none
-- Next action: /piv-slice for Slice 2 (.agents/plans/slice-2.md)
+- Next action: /piv-slice for Slice 3 (.agents/plans/slice-3.md)
 
 ## Completed Slices
 | Date | Slice | Checks run and result | Commit |
 |---|---|---|---|
 | 2026-12-21 | Phase 1: Authentication and role guards | `npm run lint` (0), `npm run typecheck` (0), `npm test` (22/22: 12 unit + 10 real-PG integration on `pickle_test`), `npm run build` (0), live Vite→Express auth smoke test (8/8), `0001_phase1_auth` applied on dev Supabase with RLS enabled and 0 policies | `000c9b4` |
-| 2026-12-21 | Slice 1: Booking schema and integrity | `npm run lint` (0), `npm run typecheck` (0), `npm test` (35/35: 17 unit + 18 real-PG integration on `pickle_test`), `npm run build` (0), `0002_slice1_bookings` applied on dev Supabase (`btree_gist` enabled; all 6 tables RLS enabled, 0 policies) | committed |
+| 2026-12-21 | Slice 1: Booking schema and integrity | `npm run lint` (0), `npm run typecheck` (0), `npm test` (35/35: 17 unit + 18 real-PG integration on `pickle_test`), `npm run build` (0), `0002_slice1_bookings` applied on dev Supabase (`btree_gist` enabled; all 6 tables RLS enabled, 0 policies) | `1e81ae6` |
+| 2026-12-21 | Slice 2: Courts CRUD, venue settings, and availability grid | `npm run lint` (0), `npm run typecheck` (0), `npm test` (44/44: 21 unit + 23 real-PG integration on `pickle_test`), `npm run build` (0), client secret/storage scan clean, applied migrations untouched | committed |
 
 ## Decisions
 | Date | Decision | Reason |

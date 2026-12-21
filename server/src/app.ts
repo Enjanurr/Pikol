@@ -5,6 +5,8 @@ import type { RuntimeConfig } from './lib/env.js';
 import { createCsrfMiddleware } from './modules/auth/csrf.js';
 import { requireAuth } from './modules/auth/guards.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createOwnerRouter } from './routes/owner.js';
+import { createPublicRouter } from './routes/public.js';
 
 export interface CreateAppOptions {
   pool: Pool;
@@ -35,14 +37,8 @@ export function createApp(options: CreateAppOptions): Express {
     }),
   );
 
-  // Guard test routes for Phase 1 role enforcement.
-  app.get(
-    '/api/owner/ping',
-    requireAuth(['OWNER', 'ADMIN'], { pool: options.pool, config: options.config }),
-    (_req, res) => {
-      res.json({ ok: true, scope: 'owner' });
-    },
-  );
+  app.use('/api', createPublicRouter({ pool: options.pool }));
+  app.use('/api/owner', createOwnerRouter({ pool: options.pool, config: options.config }));
 
   app.get(
     '/api/admin/ping',
