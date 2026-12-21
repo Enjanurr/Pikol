@@ -473,3 +473,112 @@ body {
   background: #ebeef0;
   color: #536068;
 }
+
+.alert-info {
+  background: #e9f2fc;
+  color: #164075;
+  border: 1px solid #bfd5f2;
+}
+
+.slot-button {
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.slot-button:hover {
+  border-color: #0d5c3e;
+}
+
+.slot-selected {
+  background: #0d5c3e;
+  color: #ffffff;
+}
+
+.selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.85rem 1rem;
+  background: #ffffff;
+  border: 2px solid #0d5c3e;
+  border-radius: 10px;
+}
+
+.summary-list {
+  margin: 0.75rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.summary-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #e6eee9;
+}
+
+.summary-list dt {
+  color: #4a5d54;
+  font-weight: 500;
+}
+
+.summary-list dd {
+  margin: 0;
+  text-align: right;
+}
+
+.detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.countdown-box {
+  margin-top: 1rem;
+  padding: 0.9rem 1rem;
+  background: #fff6df;
+  border: 1px solid #f2d58b;
+  border-radius: 10px;
+  text-align: center;
+}
+
+.countdown-label {
+  font-size: 0.85rem;
+  color: #7c4d00;
+}
+
+.countdown-value {
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #5c3900;
+}
+
+.status-PENDING {
+  background: #fff3d6;
+  color: #8a5300;
+}
+
+.status-CONFIRMED {
+  background: #e3f5ec;
+  color: #0d5c3e;
+}
+
+.status-COMPLETED {
+  background: #e6ecf8;
+  color: #1d4487;
+}
+
+.status-CANCELLED,
+.status-EXPIRED,
+.status-NO_SHOW {
+  background: #ebeef0;
+  color: #536068;
+}

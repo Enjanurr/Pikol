@@ -95,6 +95,43 @@ const runtimeEnvSchema = z
       ),
     ACCESS_TOKEN_TTL: durationSchema.default('15m'),
     REFRESH_TOKEN_TTL: durationSchema.default('7d'),
+    SUPABASE_URL: z
+      .string()
+      .optional()
+      .transform((v) => {
+        const t = v?.trim();
+        return t && t.length > 0 ? t : undefined;
+      })
+      .refine((v) => {
+        if (!v) return true;
+        try {
+          const u = new URL(v);
+          return u.protocol === 'https:' || u.protocol === 'http:';
+        } catch {
+          return false;
+        }
+      }, 'SUPABASE_URL must be a valid http(s) URL'),
+    SUPABASE_SERVICE_ROLE_KEY: z
+      .string()
+      .optional()
+      .transform((v) => {
+        const t = v?.trim();
+        return t && t.length > 0 ? t : undefined;
+      }),
+    SUPABASE_STORAGE_BUCKET: z
+      .string()
+      .optional()
+      .transform((v) => {
+        const t = v?.trim();
+        return t && t.length > 0 ? t : 'payment-proofs';
+      }),
+    SWEEP_JOB_SECRET: z
+      .string()
+      .optional()
+      .transform((v) => {
+        const t = v?.trim();
+        return t && t.length > 0 ? t : undefined;
+      }),
   })
   .superRefine((data, ctx) => {
     if (data.ACCESS_TOKEN_SECRET === data.REFRESH_TOKEN_SECRET) {
@@ -133,6 +170,10 @@ export interface RuntimeConfig {
   refreshTokenSecret: string;
   accessTokenTtlSeconds: number;
   refreshTokenTtlSeconds: number;
+  supabaseUrl?: string;
+  supabaseServiceRoleKey?: string;
+  supabaseStorageBucket: string;
+  sweepJobSecret?: string;
 }
 
 export function parseRuntimeEnv(rawEnv: NodeJS.ProcessEnv): RuntimeConfig {
@@ -155,6 +196,10 @@ export function parseRuntimeEnv(rawEnv: NodeJS.ProcessEnv): RuntimeConfig {
     refreshTokenSecret: d.REFRESH_TOKEN_SECRET,
     accessTokenTtlSeconds: d.ACCESS_TOKEN_TTL,
     refreshTokenTtlSeconds: d.REFRESH_TOKEN_TTL,
+    supabaseUrl: d.SUPABASE_URL,
+    supabaseServiceRoleKey: d.SUPABASE_SERVICE_ROLE_KEY,
+    supabaseStorageBucket: d.SUPABASE_STORAGE_BUCKET,
+    sweepJobSecret: d.SWEEP_JOB_SECRET,
   };
 }
 

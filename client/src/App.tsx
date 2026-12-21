@@ -1,5 +1,8 @@
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { BookingConfirmPage } from './pages/booker/BookingConfirmPage';
+import { BookingDetailPage } from './pages/booker/BookingDetailPage';
+import { MyBookingsPage } from './pages/booker/MyBookingsPage';
 import { OwnerCourtsPage } from './pages/owner/OwnerCourtsPage';
 import { OwnerSettingsPage } from './pages/owner/OwnerSettingsPage';
 import { AvailabilityPage } from './pages/public/AvailabilityPage';
@@ -22,6 +25,11 @@ function AppShell() {
             <Link to="/" className="nav-link">
               Availability
             </Link>
+            {user?.role === 'BOOKER' && (
+              <Link to="/my-bookings" className="nav-link">
+                My Bookings
+              </Link>
+            )}
             {isStaff && (
               <>
                 <Link to="/owner/courts" className="nav-link">
@@ -67,6 +75,30 @@ function AppShell() {
           <Route path="/" element={<AvailabilityPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route
+            path="/book"
+            element={
+              <ProtectedRoute allowedRoles={['BOOKER']}>
+                <BookingConfirmPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/my-bookings"
+            element={
+              <ProtectedRoute allowedRoles={['BOOKER']}>
+                <MyBookingsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/bookings/:id"
+            element={
+              <ProtectedRoute allowedRoles={['BOOKER', 'OWNER', 'ADMIN']}>
+                <BookingDetailPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/owner"
             element={

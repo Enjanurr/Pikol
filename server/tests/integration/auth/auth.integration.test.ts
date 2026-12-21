@@ -74,6 +74,7 @@ describe('Phase 1 Auth integration (real PostgreSQL)', () => {
       refreshTokenSecret: randomBytes(32).toString('hex'),
       accessTokenTtlSeconds: 900,
       refreshTokenTtlSeconds: 604_800,
+      supabaseStorageBucket: 'payment-proofs',
     };
 
     const migrationSql = await readFile(

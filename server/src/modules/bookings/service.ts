@@ -1,15 +1,76 @@
 import type { Pool } from 'pg';
 import { withTransaction } from '../../lib/db.js';
 import type { Role } from '../auth/types.js';
-import { validateOnlineBookingRules } from './rules.js';
+import { getEffectiveBookingStatus, validateOnlineBookingRules } from './rules.js';
 import {
   BookingError,
+  type BookingKind,
   type BookingRecord,
+  type BookingStatus,
   type CourtRecord,
   type CreateOnlineBookingInput,
   type CreateOnlineBookingResult,
   type VenueSettings,
 } from './types.js';
+
+export interface SafeBookingView {
+  id: string;
+  court_id: string;
+  court_name: string;
+  court_type: string;
+  kind: BookingKind;
+  status: BookingStatus;
+  start_at: string;
+  end_at: string;
+  total_price: number;
+  expires_at: string | null;
+  proof_submitted: boolean;
+  proof_submitted_at: string | null;
+  payment_reference: string | null;
+  rejection_reason: string | null;
+  created_at: string;
+}
+
+interface JoinedBookingRow {
+  id: string;
+  court_id: string;
+  court_name: string;
+  court_type: string;
+  user_id: string | null;
+  kind: BookingKind;
+  status: BookingStatus;
+  start_at: Date;
+  end_at: Date;
+  total_price: number;
+  expires_at: Date | null;
+  proof_submitted: boolean;
+  proof_submitted_at: Date | null;
+  payment_reference: string | null;
+  rejection_reason: string | null;
+  created_at: Date;
+  db_now: Date;
+}
+
+export function toSafeBookingView(row: JoinedBookingRow, dbNow: Date): SafeBookingView {
+  const effectiveStatus = getEffectiveBookingStatus(row, dbNow);
+  return {
+    id: row.id,
+    court_id: row.court_id,
+    court_name: row.court_name,
+    court_type: row.court_type,
+    kind: row.kind,
+    status: effectiveStatus,
+    start_at: row.start_at.toISOString(),
+    end_at: row.end_at.toISOString(),
+    total_price: row.total_price,
+    expires_at: row.expires_at ? row.expires_at.toISOString() : null,
+    proof_submitted: row.proof_submitted,
+    proof_submitted_at: row.proof_submitted_at ? row.proof_submitted_at.toISOString() : null,
+    payment_reference: row.payment_reference,
+    rejection_reason: row.rejection_reason,
+    created_at: row.created_at.toISOString(),
+  };
+}
 
 const BOOKING_COLUMNS = `
   id, court_id, user_id, kind, status, start_at, end_at, total_price,
@@ -88,40 +149,81 @@ export async function createOnlineBooking(
         }
       }
 
-      const courtRes = await client.query<CourtRecord>(
-        `SELECT id, name, type, hourly_rate, is_active, sort_order, created_at
-         FROM public.courts
-         WHERE id = $1
-         FOR UPDATE`,
+      const courtSettingsRes = await client.query<
+        CourtRecord & {
+          s_id: number | null;
+          timezone: string;
+          open_time: string;
+          close_time: string;
+          currency: string;
+          booking_window_days: number;
+          lead_cutoff_min: number;
+          cancel_cutoff_hours: number;
+          hold_minutes: number;
+          review_window_hours: number;
+          no_show_grace_min: number;
+          max_hours_per_booking: number;
+          max_pending_per_user: number;
+          proof_required: boolean;
+          s_updated_at: Date;
+          db_now: Date;
+        }
+      >(
+        `SELECT
+           c.id, c.name, c.type, c.hourly_rate, c.is_active, c.sort_order, c.created_at,
+           s.id AS s_id, s.timezone, s.open_time, s.close_time, s.currency,
+           s.booking_window_days, s.lead_cutoff_min, s.cancel_cutoff_hours,
+           s.hold_minutes, s.review_window_hours, s.no_show_grace_min,
+           s.max_hours_per_booking, s.max_pending_per_user, s.proof_required,
+           s.updated_at AS s_updated_at, now() AS db_now
+         FROM public.courts c
+         LEFT JOIN public.venue_settings s ON s.id = 1
+         WHERE c.id = $1
+         FOR UPDATE OF c`,
         [input.courtId],
       );
-      const court = courtRes.rows[0];
-      if (!court) {
+      const courtRow = courtSettingsRes.rows[0];
+      if (!courtRow) {
         throw new BookingError(404, 'Court not found.');
       }
-      if (!court.is_active) {
+      if (!courtRow.is_active) {
         throw new BookingError(422, 'This court is inactive and cannot be booked.');
       }
-
-      const settingsRes = await client.query<VenueSettings & { db_now: Date }>(
-        `SELECT
-           id, timezone, open_time, close_time, currency,
-           booking_window_days, lead_cutoff_min, cancel_cutoff_hours,
-           hold_minutes, review_window_hours, no_show_grace_min,
-           max_hours_per_booking, max_pending_per_user, proof_required,
-           updated_at, now() AS db_now
-         FROM public.venue_settings
-         WHERE id = 1`,
-      );
-      const settings = settingsRes.rows[0];
-      if (!settings) {
+      if (courtRow.s_id === null) {
         throw new Error('Venue settings row (id = 1) is missing.');
       }
+
+      const court: CourtRecord = {
+        id: courtRow.id,
+        name: courtRow.name,
+        type: courtRow.type,
+        hourly_rate: courtRow.hourly_rate,
+        is_active: courtRow.is_active,
+        sort_order: courtRow.sort_order,
+        created_at: courtRow.created_at,
+      };
+      const settings: VenueSettings = {
+        id: courtRow.s_id,
+        timezone: courtRow.timezone,
+        open_time: courtRow.open_time,
+        close_time: courtRow.close_time,
+        currency: courtRow.currency,
+        booking_window_days: courtRow.booking_window_days,
+        lead_cutoff_min: courtRow.lead_cutoff_min,
+        cancel_cutoff_hours: courtRow.cancel_cutoff_hours,
+        hold_minutes: courtRow.hold_minutes,
+        review_window_hours: courtRow.review_window_hours,
+        no_show_grace_min: courtRow.no_show_grace_min,
+        max_hours_per_booking: courtRow.max_hours_per_booking,
+        max_pending_per_user: courtRow.max_pending_per_user,
+        proof_required: courtRow.proof_required,
+        updated_at: courtRow.s_updated_at,
+      };
 
       const { hours } = validateOnlineBookingRules({
         startAt,
         endAt,
-        dbNow: settings.db_now,
+        dbNow: courtRow.db_now,
         settings,
       });
 
@@ -191,4 +293,115 @@ export async function createOnlineBooking(
     }
     throw err;
   }
+}
+
+export async function listMyBookings(
+  pool: Pool,
+  userId: string,
+): Promise<{
+  bookings: SafeBookingView[];
+  timezone: string;
+  currency: string;
+  server_now: string;
+}> {
+  const settingsRes = await pool.query<{ timezone: string; currency: string; db_now: Date }>(
+    `SELECT timezone, currency, now() AS db_now FROM public.venue_settings WHERE id = 1`,
+  );
+  const meta = settingsRes.rows[0];
+  if (!meta) {
+    throw new BookingError(404, 'Venue settings not configured.');
+  }
+
+  // Never select proof_file_key or expose storage URLs to bookers.
+  const rowsRes = await pool.query<JoinedBookingRow>(
+    `SELECT
+       b.id,
+       b.court_id,
+       c.name AS court_name,
+       c.type AS court_type,
+       b.user_id,
+       b.kind,
+       b.status,
+       b.start_at,
+       b.end_at,
+       b.total_price,
+       b.expires_at,
+       (b.proof_submitted_at IS NOT NULL) AS proof_submitted,
+       b.proof_submitted_at,
+       b.payment_reference,
+       b.rejection_reason,
+       b.created_at,
+       now() AS db_now
+     FROM public.bookings b
+     JOIN public.courts c ON c.id = b.court_id
+     WHERE b.user_id = $1
+     ORDER BY b.start_at DESC, b.created_at DESC`,
+    [userId],
+  );
+
+  return {
+    bookings: rowsRes.rows.map((row) => toSafeBookingView(row, meta.db_now)),
+    timezone: meta.timezone,
+    currency: meta.currency,
+    server_now: meta.db_now.toISOString(),
+  };
+}
+
+export async function getBookingById(
+  pool: Pool,
+  bookingId: string,
+  actor: { id: string; role: Role },
+): Promise<{
+  booking: SafeBookingView;
+  timezone: string;
+  currency: string;
+  server_now: string;
+}> {
+  const settingsRes = await pool.query<{ timezone: string; currency: string; db_now: Date }>(
+    `SELECT timezone, currency, now() AS db_now FROM public.venue_settings WHERE id = 1`,
+  );
+  const meta = settingsRes.rows[0];
+  if (!meta) {
+    throw new BookingError(404, 'Venue settings not configured.');
+  }
+
+  const rowRes = await pool.query<JoinedBookingRow>(
+    `SELECT
+       b.id,
+       b.court_id,
+       c.name AS court_name,
+       c.type AS court_type,
+       b.user_id,
+       b.kind,
+       b.status,
+       b.start_at,
+       b.end_at,
+       b.total_price,
+       b.expires_at,
+       (b.proof_submitted_at IS NOT NULL) AS proof_submitted,
+       b.proof_submitted_at,
+       b.payment_reference,
+       b.rejection_reason,
+       b.created_at,
+       now() AS db_now
+     FROM public.bookings b
+     JOIN public.courts c ON c.id = b.court_id
+     WHERE b.id = $1`,
+    [bookingId],
+  );
+
+  const row = rowRes.rows[0];
+  if (!row) {
+    throw new BookingError(404, 'Booking not found.');
+  }
+  if (actor.role === 'BOOKER' && row.user_id !== actor.id) {
+    throw new BookingError(404, 'Booking not found.');
+  }
+
+  return {
+    booking: toSafeBookingView(row, meta.db_now),
+    timezone: meta.timezone,
+    currency: meta.currency,
+    server_now: meta.db_now.toISOString(),
+  };
 }

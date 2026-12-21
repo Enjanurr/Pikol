@@ -30,6 +30,7 @@ export interface AvailabilityResponse {
   currency: string;
   open_time: string;
   close_time: string;
+  max_hours_per_booking: number;
   min_date: string;
   max_date: string;
   slots: AvailabilitySlotHeader[];

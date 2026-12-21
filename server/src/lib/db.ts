@@ -17,13 +17,18 @@ function shouldUseSsl(connectionString: string): boolean {
   }
 }
 
-export function createPool(connectionString: string): Pool {
+export interface CreatePoolOptions {
+  max?: number;
+  connectionTimeoutMillis?: number;
+}
+
+export function createPool(connectionString: string, options: CreatePoolOptions = {}): Pool {
   const useSsl = shouldUseSsl(connectionString);
   return new PgPool({
     connectionString,
-    max: 10,
+    max: options.max ?? 10,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
+    connectionTimeoutMillis: options.connectionTimeoutMillis ?? 30_000,
     ssl: useSsl ? { rejectUnauthorized: false } : false,
   });
 }

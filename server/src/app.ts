@@ -2,15 +2,19 @@ import cookieParser from 'cookie-parser';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import type { Pool } from 'pg';
 import type { RuntimeConfig } from './lib/env.js';
+import { createProofStorageFromConfig, type ProofStorage } from './lib/storage.js';
 import { createCsrfMiddleware } from './modules/auth/csrf.js';
 import { requireAuth } from './modules/auth/guards.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createBookingsRouter } from './routes/bookings.js';
+import { createJobsRouter } from './routes/jobs.js';
 import { createOwnerRouter } from './routes/owner.js';
 import { createPublicRouter } from './routes/public.js';
 
 export interface CreateAppOptions {
   pool: Pool;
   config: RuntimeConfig;
+  proofStorage?: ProofStorage;
   disableRateLimit?: boolean;
 }
 
@@ -37,7 +41,19 @@ export function createApp(options: CreateAppOptions): Express {
     }),
   );
 
+  const proofStorage = options.proofStorage ?? createProofStorageFromConfig(options.config);
+
   app.use('/api', createPublicRouter({ pool: options.pool }));
+  app.use(
+    '/api/bookings',
+    createBookingsRouter({
+      pool: options.pool,
+      config: options.config,
+      proofStorage,
+      disableRateLimit: options.disableRateLimit,
+    }),
+  );
+  app.use('/api/jobs', createJobsRouter({ pool: options.pool, config: options.config }));
   app.use('/api/owner', createOwnerRouter({ pool: options.pool, config: options.config }));
 
   app.get(

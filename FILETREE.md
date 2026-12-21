@@ -19,8 +19,9 @@ pickle-court/
       context/        AuthContext (in-memory user + BroadcastChannel sync)
       routes/         React Router + ProtectedRoute role guards
       pages/
-        public/       AvailabilityPage (/), LoginPage, RegisterPage [P1, S2]
-        booker/       book, hold/status, my-bookings         [S3-S4]
+        public/       AvailabilityPage (/, slot pick), LoginPage, RegisterPage [P1, S2, S3]
+        booker/       BookingConfirmPage (/book), BookingDetailPage (/bookings/:id),
+                      MyBookingsPage (/my-bookings)          [S3]
         owner/        OwnerCourtsPage (/owner/courts),
                       OwnerSettingsPage (/owner/settings) [S2];
                       payments (S4), bookings, walk-ins, blocks (S5) [OWNER, ADMIN]
@@ -29,7 +30,8 @@ pickle-court/
       components/
       lib/            api-client.ts (same-origin credentials: include,
                       Web Locks single-flight refresh)       [P1],
-                      venue-api.ts (courts, settings, availability) [S2]
+                      venue-api.ts (courts, settings, availability) [S2],
+                      booking-api.ts (book, mine, detail, proof FormData) [S3]
   server/             Express + TypeScript REST API
     .env.example
     vitest.config.ts
@@ -42,10 +44,11 @@ pickle-court/
     src/
       app.ts          Express app setup, cookie/CSRF/JSON middleware,
                       /api/health, /api/auth, /api/courts, /api/availability,
-                      /api/owner/*, /api/admin/ping
+                      /api/bookings, /api/jobs, /api/owner/*, /api/admin/ping
       server.ts       HTTP entrypoint + graceful shutdown
       routes/         auth.ts (/api/auth/*), public.ts (/api/courts,
-                      /api/availability), owner.ts (/api/owner/*)
+                      /api/availability), bookings.ts (/api/bookings/*),
+                      jobs.ts (/api/jobs/sweep), owner.ts (/api/owner/*)
       modules/
         auth/         types, password, tokens, cookies, validation,
                       csrf, rate-limit, sessions, guards, service [P1]
@@ -54,16 +57,18 @@ pickle-court/
                       reactivate)                            [S2]
         settings/     validation.ts, service.ts (singleton)  [S2]
         availability/ service.ts (venue tz grid, zero PII)   [S2]
-        bookings/     types.ts, rules.ts, service.ts (createOnlineBooking,
+        bookings/     types.ts, rules.ts, validation.ts, service.ts
+                      (createOnlineBooking, listMyBookings, getBookingById,
                       user->court locks, DB-time hold expiry) [S1, S3-S5]
-        payments/     private Supabase Storage upload/stream/review [S3-S4]
-        jobs/         sleep/restart-safe sweep               [S3, S5]
+        payments/     service.ts (atomic one-time proof upload) [S3-S4]
+        jobs/         sweep.ts (sleep/restart-safe sweep)    [S3, S5]
       lib/            db.ts, env.ts, time.ts (whole-hour venue tz helpers),
-                      storage (Supabase private bucket)
+                      storage.ts (magic-byte check + private Supabase REST)
     tests/
-      unit/           auth.test.ts, time.test.ts, slice2.test.ts
+      unit/           auth.test.ts, time.test.ts, slice2.test.ts, slice3.test.ts
       integration/    auth/auth.integration.test.ts,
                       bookings/bookings.integration.test.ts,
-                      slice2/slice2.integration.test.ts (pickle_test)
+                      slice2/slice2.integration.test.ts,
+                      slice3/slice3.integration.test.ts (pickle_test)
   tests/
     e2e/

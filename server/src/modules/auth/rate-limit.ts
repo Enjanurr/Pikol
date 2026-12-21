@@ -71,3 +71,16 @@ export function createAuthRateLimiters(disabled = false): AuthRateLimiters {
     refreshLimiter,
   };
 }
+
+export function createBookingCreateLimiter(disabled = false): RequestHandler {
+  if (disabled) {
+    return noopLimiter;
+  }
+  return rateLimit({
+    windowMs: WINDOW_MS,
+    limit: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many booking requests. Please try again later.' },
+  });
+}

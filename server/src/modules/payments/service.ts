@@ -1,0 +1,149 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool } from 'pg';
+import {
+  MAX_PROOF_BYTES,
+  detectImageType,
+  type ProofStorage,
+} from '../../lib/storage.js';
+import type { Role } from '../auth/types.js';
+import { getBookingById, type SafeBookingView } from '../bookings/service.js';
+import { BookingError, type BookingStatus } from '../bookings/types.js';
+
+export interface SubmitPaymentProofInput {
+  bookingId: string;
+  fileBuffer: Buffer;
+  paymentReference: string | null;
+}
+
+export interface SubmitPaymentProofResult {
+  booking: SafeBookingView;
+  server_now: string;
+}
+
+export async function submitPaymentProof(
+  pool: Pool,
+  storage: ProofStorage,
+  actor: { id: string; role: Role },
+  input: SubmitPaymentProofInput,
+): Promise<SubmitPaymentProofResult> {
+  if (actor.role !== 'BOOKER') {
+    throw new BookingError(403, 'Only booker accounts can upload payment proof.');
+  }
+
+  if (input.fileBuffer.length === 0) {
+    throw new BookingError(422, 'Payment proof image is required.');
+  }
+  if (input.fileBuffer.length > MAX_PROOF_BYTES) {
+    throw new BookingError(413, 'Payment proof image must be 5 MB or smaller.');
+  }
+
+  const detected = detectImageType(input.fileBuffer);
+  if (!detected) {
+    throw new BookingError(
+      422,
+      'Invalid image file. Only JPEG, PNG, and WebP images are accepted.',
+    );
+  }
+
+  // Pre-check ownership and state before uploading to storage to avoid unnecessary uploads.
+  const preRes = await pool.query<{
+    id: string;
+    user_id: string | null;
+    status: BookingStatus;
+    proof_submitted_at: Date | null;
+    is_expired: boolean;
+  }>(
+    `SELECT
+       id,
+       user_id,
+       status,
+       proof_submitted_at,
+       (expires_at IS NOT NULL AND expires_at <= now()) AS is_expired
+     FROM public.bookings
+     WHERE id = $1`,
+    [input.bookingId],
+  );
+  const pre = preRes.rows[0];
+  if (!pre || pre.user_id !== actor.id) {
+    throw new BookingError(404, 'Booking not found.');
+  }
+  if (pre.proof_submitted_at !== null) {
+    throw new BookingError(409, 'Payment proof has already been submitted for this booking.');
+  }
+  if (pre.status === 'EXPIRED' || (pre.status === 'PENDING' && pre.is_expired)) {
+    throw new BookingError(410, 'This booking hold has expired.');
+  }
+  if (pre.status !== 'PENDING') {
+    throw new BookingError(409, 'Payment proof can only be uploaded for pending bookings.');
+  }
+
+  const objectKey = `proofs/${randomUUID()}.${detected.ext}`;
+
+  await storage.uploadProof({
+    key: objectKey,
+    contentType: detected.mime,
+    data: input.fileBuffer,
+  });
+
+  // Atomic one-time update using DB time: stops 15-min timer, starts review window capped at slot start.
+  const updateRes = await pool.query<{ id: string }>(
+    `UPDATE public.bookings b
+     SET proof_file_key = $2,
+         payment_reference = $3,
+         proof_submitted_at = now(),
+         expires_at = LEAST(
+           now() + ((SELECT review_window_hours FROM public.venue_settings WHERE id = 1) * interval '1 hour'),
+           b.start_at
+         ),
+         updated_at = now()
+     WHERE b.id = $1
+       AND b.user_id = $4
+       AND b.status = 'PENDING'
+       AND b.proof_submitted_at IS NULL
+       AND b.expires_at > now()
+     RETURNING b.id`,
+    [input.bookingId, objectKey, input.paymentReference, actor.id],
+  );
+
+  if ((updateRes.rowCount ?? 0) !== 1) {
+    // Lost a race or hold expired mid-upload: clean up the orphan object.
+    try {
+      await storage.deleteProof(objectKey);
+    } catch {
+      // Best-effort cleanup; never hide the domain error.
+    }
+
+    const postRes = await pool.query<{
+      user_id: string | null;
+      status: BookingStatus;
+      proof_submitted_at: Date | null;
+      is_expired: boolean;
+    }>(
+      `SELECT
+         user_id,
+         status,
+         proof_submitted_at,
+         (expires_at IS NOT NULL AND expires_at <= now()) AS is_expired
+       FROM public.bookings
+       WHERE id = $1`,
+      [input.bookingId],
+    );
+    const post = postRes.rows[0];
+    if (!post || post.user_id !== actor.id) {
+      throw new BookingError(404, 'Booking not found.');
+    }
+    if (post.proof_submitted_at !== null) {
+      throw new BookingError(409, 'Payment proof has already been submitted for this booking.');
+    }
+    if (post.status === 'EXPIRED' || (post.status === 'PENDING' && post.is_expired)) {
+      throw new BookingError(410, 'This booking hold has expired.');
+    }
+    throw new BookingError(409, 'Payment proof can only be uploaded for pending bookings.');
+  }
+
+  const detail = await getBookingById(pool, input.bookingId, actor);
+  return {
+    booking: detail.booking,
+    server_now: detail.server_now,
+  };
+}

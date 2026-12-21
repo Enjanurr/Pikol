@@ -89,6 +89,7 @@ describe('Slice 2 Courts CRUD, Venue Settings & Availability (real PostgreSQL)',
       refreshTokenSecret: randomBytes(32).toString('hex'),
       accessTokenTtlSeconds: 900,
       refreshTokenTtlSeconds: 604_800,
+      supabaseStorageBucket: 'payment-proofs',
     };
 
     const authSql = (

@@ -54,6 +54,7 @@ export interface AvailabilityResponse {
   currency: string;
   open_time: string;
   close_time: string;
+  max_hours_per_booking: number;
   min_date: string;
   max_date: string;
   slots: AvailabilitySlotHeader[];
@@ -145,6 +146,7 @@ export async function getAvailabilityForDate(
       currency: settings.currency,
       open_time: settings.open_time,
       close_time: settings.close_time,
+      max_hours_per_booking: settings.max_hours_per_booking,
       min_date: minDate,
       max_date: maxDate,
       slots,
@@ -212,6 +214,7 @@ export async function getAvailabilityForDate(
     currency: settings.currency,
     open_time: settings.open_time,
     close_time: settings.close_time,
+    max_hours_per_booking: settings.max_hours_per_booking,
     min_date: minDate,
     max_date: maxDate,
     slots,
