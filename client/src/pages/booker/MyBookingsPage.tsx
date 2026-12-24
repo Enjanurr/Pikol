@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Alert } from '../../components/Alert';
+import { StatusBadge } from '../../components/StatusBadge';
 import { ApiError } from '../../lib/api-client';
 import {
   cancelBooking,
@@ -8,6 +10,7 @@ import {
   type MyBookingsResponse,
   type SafeBookingView,
 } from '../../lib/booking-api';
+import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, CARD_CLASS } from '../../lib/ui';
 
 function isUpcoming(booking: SafeBookingView, serverNowMs: number): boolean {
   const closed =
@@ -52,7 +55,7 @@ export function MyBookingsPage() {
     try {
       await cancelBooking(bookingId);
       setConfirmCancelId(null);
-      setActionNotice('Booking cancelled. The slot is now open again.');
+      setActionNotice('Booking cancelled. The court slot is open again.');
       await load();
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Unable to cancel booking.');
@@ -69,132 +72,189 @@ export function MyBookingsPage() {
   const upcoming = data ? data.bookings.filter((b) => isUpcoming(b, serverNowMs)) : [];
   const past = data ? data.bookings.filter((b) => !isUpcoming(b, serverNowMs)) : [];
 
-  const renderTable = (rows: SafeBookingView[], emptyText: string) => {
+  const renderActions = (booking: SafeBookingView) => (
+    <div className="flex flex-wrap gap-2">
+      <Link
+        className={booking.status === 'PENDING' && !booking.proof_submitted ? BTN_PRIMARY : BTN_SECONDARY}
+        to={`/bookings/${booking.id}`}
+      >
+        {booking.status === 'PENDING' && !booking.proof_submitted ? 'Upload proof' : 'View details'}
+      </Link>
+      {booking.can_cancel &&
+        (confirmCancelId === booking.id ? (
+          <>
+            <button
+              type="button"
+              className={BTN_DANGER}
+              disabled={cancellingId === booking.id}
+              onClick={() => void handleConfirmCancel(booking.id)}
+            >
+              {cancellingId === booking.id ? 'Cancelling...' : 'Confirm cancel'}
+            </button>
+            <button
+              type="button"
+              className={BTN_SECONDARY}
+              disabled={cancellingId === booking.id}
+              onClick={() => setConfirmCancelId(null)}
+            >
+              Keep
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className={BTN_DANGER}
+            onClick={() => {
+              setActionError(null);
+              setActionNotice(null);
+              setConfirmCancelId(booking.id);
+            }}
+          >
+            Cancel
+          </button>
+        ))}
+    </div>
+  );
+
+  const renderSection = (rows: SafeBookingView[], emptyText: string, showBrowseCta: boolean) => {
     if (rows.length === 0) {
-      return <p className="muted">{emptyText}</p>;
+      return (
+        <div className="rounded-lg border border-dashed border-border-strong bg-surface-subtle p-6 text-center">
+          <p className="m-0 text-sm text-ink-muted">{emptyText}</p>
+          {showBrowseCta && (
+            <div className="mt-4">
+              <Link className={BTN_PRIMARY} to="/">
+                Browse open courts
+              </Link>
+            </div>
+          )}
+        </div>
+      );
     }
+
     return (
-      <div className="grid-scroll">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Court</th>
-              <th>Time</th>
-              <th>Total</th>
-              <th>Status</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((booking) => (
-              <tr key={booking.id}>
-                <td>{booking.court_name}</td>
-                <td>{formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}</td>
-                <td>
-                  {data!.currency} {booking.total_price}
-                </td>
-                <td>
-                  <span className={`badge status-badge status-${booking.status}`}>
-                    {booking.status}
-                  </span>
-                  {booking.status === 'CANCELLED' && booking.rejection_reason && (
-                    <div className="field-hint">Rejected: {booking.rejection_reason}</div>
-                  )}
-                </td>
-                <td>
-                  <div className="row-actions">
-                    <Link className="btn btn-secondary btn-sm" to={`/bookings/${booking.id}`}>
-                      {booking.status === 'PENDING' && !booking.proof_submitted
-                        ? 'Upload proof'
-                        : 'View status'}
-                    </Link>
-                    {booking.can_cancel &&
-                      (confirmCancelId === booking.id ? (
-                        <div className="inline-confirm">
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            disabled={cancellingId === booking.id}
-                            onClick={() => void handleConfirmCancel(booking.id)}
-                          >
-                            {cancellingId === booking.id ? 'Cancelling...' : 'Confirm cancel'}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            disabled={cancellingId === booking.id}
-                            onClick={() => setConfirmCancelId(null)}
-                          >
-                            Keep
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-sm"
-                          onClick={() => {
-                            setActionError(null);
-                            setActionNotice(null);
-                            setConfirmCancelId(booking.id);
-                          }}
-                        >
-                          Cancel
-                        </button>
-                      ))}
+      <>
+        <div className="space-y-3 md:hidden">
+          {rows.map((booking) => (
+            <article
+              key={booking.id}
+              className="rounded-xl border border-border bg-surface-subtle/50 p-4 space-y-3"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-display text-base font-bold text-ink">
+                    {booking.court_name}
                   </div>
-                </td>
+                  <div className="mt-0.5 text-xs text-ink-muted">{booking.venue_name}</div>
+                </div>
+                <StatusBadge status={booking.status} />
+              </div>
+
+              <div className="space-y-1 text-sm">
+                <div className="text-ink-secondary tabular-nums">
+                  {formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}
+                </div>
+                <div className="font-semibold text-ink tabular-nums">
+                  {data!.currency} {booking.total_price}
+                </div>
+                {booking.status === 'CANCELLED' && booking.rejection_reason && (
+                  <p className="m-0 text-xs text-[#7a1914]">Rejected: {booking.rejection_reason}</p>
+                )}
+              </div>
+
+              {renderActions(booking)}
+            </article>
+          ))}
+        </div>
+
+        <div className="hidden overflow-x-auto rounded-lg border border-border md:block">
+          <table className="w-full min-w-[640px] border-collapse text-sm">
+            <thead className="bg-surface-subtle text-left text-xs font-semibold text-ink-secondary">
+              <tr>
+                <th scope="col" className="border-b border-border px-4 py-3">
+                  Court
+                </th>
+                <th scope="col" className="border-b border-border px-4 py-3">
+                  Schedule
+                </th>
+                <th scope="col" className="border-b border-border px-4 py-3">
+                  Total
+                </th>
+                <th scope="col" className="border-b border-border px-4 py-3">
+                  Status
+                </th>
+                <th scope="col" className="border-b border-border px-4 py-3 text-right">
+                  Actions
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-border/80">
+              {rows.map((booking) => (
+                <tr key={booking.id} className="hover:bg-surface-subtle/50">
+                  <td className="px-4 py-3.5 font-medium text-ink">
+                    <div>{booking.court_name}</div>
+                    <div className="text-xs font-normal text-ink-muted">{booking.venue_name}</div>
+                  </td>
+                  <td className="px-4 py-3.5 text-ink-secondary tabular-nums whitespace-nowrap">
+                    {formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}
+                  </td>
+                  <td className="px-4 py-3.5 font-semibold text-ink tabular-nums whitespace-nowrap">
+                    {data!.currency} {booking.total_price}
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <StatusBadge status={booking.status} />
+                    {booking.status === 'CANCELLED' && booking.rejection_reason && (
+                      <div className="mt-1 max-w-[220px] text-xs text-[#7a1914]">
+                        Rejected: {booking.rejection_reason}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="flex justify-end">{renderActions(booking)}</div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>
     );
   };
 
   return (
-    <section className="page-container">
-      <div className="page-header">
+    <section className="space-y-5">
+      <div className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1>My Bookings</h1>
-          <p className="subtitle">View your upcoming holds, confirmed courts, and past bookings.</p>
+          <h1 className="m-0 text-2xl font-bold text-ink sm:text-3xl">My bookings</h1>
+          <p className="mt-1.5 text-sm text-ink-muted">
+            Track upcoming holds, upload payment proofs, and review past sessions.
+          </p>
         </div>
-        <Link className="btn btn-primary btn-sm" to="/">
+        <Link className={`${BTN_PRIMARY} w-full sm:w-auto`} to="/">
           Book a court
         </Link>
       </div>
 
-      {error && (
-        <div className="alert alert-error" role="alert">
-          {error}
-        </div>
-      )}
-      {actionNotice && (
-        <div className="alert alert-success" role="status">
-          {actionNotice}
-        </div>
-      )}
-      {actionError && (
-        <div className="alert alert-error" role="alert">
-          {actionError}
-        </div>
-      )}
+      {error && <Alert variant="error">{error}</Alert>}
+      {actionNotice && <Alert variant="success">{actionNotice}</Alert>}
+      {actionError && <Alert variant="error">{actionError}</Alert>}
 
       {loading ? (
-        <div className="card wide-card" aria-busy="true">
-          <p>Loading your bookings...</p>
+        <div className={`${CARD_CLASS} p-8 text-center`} aria-busy="true">
+          <p className="m-0 text-sm text-ink-muted">Loading your bookings...</p>
         </div>
       ) : (
-        <>
-          <div className="card wide-card section-card">
-            <h2>Upcoming</h2>
-            {renderTable(upcoming, 'No upcoming bookings yet.')}
+        <div className="space-y-5">
+          <div className={`${CARD_CLASS} p-5 sm:p-6`}>
+            <h2 className="m-0 mb-4 text-lg font-semibold text-ink">Upcoming</h2>
+            {renderSection(upcoming, 'No upcoming court bookings yet.', true)}
           </div>
 
-          <div className="card wide-card section-card">
-            <h2>Past / Closed</h2>
-            {renderTable(past, 'No past or closed bookings yet.')}
+          <div className={`${CARD_CLASS} p-5 sm:p-6`}>
+            <h2 className="m-0 mb-4 text-lg font-semibold text-ink">Past and closed</h2>
+            {renderSection(past, 'No past or closed bookings yet.', false)}
           </div>
-        </>
+        </div>
       )}
     </section>
   );

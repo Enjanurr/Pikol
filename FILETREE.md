@@ -15,7 +15,7 @@ pickle-court/
     plans/            phase-1-auth.md, slice-1.md ... slice-6.md,
                       multi-owner.md, dashboard.md, ui-redesign.md
     skills/           frontend-design, grill-me, piv-slice
-  client/             React + Vite + TypeScript (no Supabase keys or DB URL)
+  client/             React + Vite + TypeScript + Tailwind CSS v4 (no Supabase keys or DB URL)
     vite.config.ts    dev proxy /api -> Express (same-origin in dev)
     src/
       context/        AuthContext (in-memory user + BroadcastChannel sync)
@@ -30,9 +30,10 @@ pickle-court/
                       OwnerSettingsPage (/owner/settings)    [S2] [OWNER, ADMIN]
         admin/        AdminOwnersPage (/admin/owners — create,
                       disable, re-enable OWNER accounts)     [S5] [ADMIN]
-      components/
+      components/     Alert.tsx, Icons.tsx, Modal.tsx, PortalLayout.tsx, StatusBadge.tsx
       lib/            api-client.ts (same-origin credentials: include,
                       Web Locks single-flight refresh)       [P1],
+                      ui.ts (Tailwind tokens, status/slot maps, button/control classes),
                       venue-api.ts (courts, settings, availability) [S2],
                       booking-api.ts (book, mine, detail, proof FormData,
                       cancel, owner bookings/payments, walk-ins, blocks,

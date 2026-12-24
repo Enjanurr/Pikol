@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Alert } from '../../components/Alert';
+import { PlusIcon } from '../../components/Icons';
+import { Modal } from '../../components/Modal';
+import { ActiveBadge } from '../../components/StatusBadge';
 import {
   createAdminOwner,
   fetchAdminOwners,
@@ -6,6 +10,14 @@ import {
   type OwnerAccount,
 } from '../../lib/admin-api';
 import { ApiError } from '../../lib/api-client';
+import {
+  BTN_DANGER,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  CARD_CLASS,
+  CONTROL_CLASS,
+  LABEL_CLASS,
+} from '../../lib/ui';
 
 export function AdminOwnersPage() {
   const [owners, setOwners] = useState<OwnerAccount[]>([]);
@@ -13,6 +25,9 @@ export function AdminOwnersPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -44,6 +59,7 @@ export function AdminOwnersPage() {
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setCreating(true);
+    setModalError(null);
     setActionError(null);
     setActionNotice(null);
     try {
@@ -63,10 +79,13 @@ export function AdminOwnersPage() {
       setVenueName('');
       setVenueLocation('');
       setPaymentInstructions('');
-      setActionNotice(`Created OWNER account for ${created.email} with venue "${created.venue_name}".`);
+      setCreateModalOpen(false);
+      setActionNotice(
+        `Created owner account for ${created.email} with venue "${created.venue_name}".`,
+      );
       await load();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Unable to create owner account.');
+      setModalError(err instanceof ApiError ? err.message : 'Unable to create owner account.');
     } finally {
       setCreating(false);
     }
@@ -93,194 +112,310 @@ export function AdminOwnersPage() {
   };
 
   return (
-    <section className="page-container">
-      <div className="page-header">
+    <section className="space-y-5">
+      <div className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1>Owner Accounts</h1>
-          <p className="subtitle">
-            Create, disable, or re-enable OWNER accounts. Disabling revokes all active sessions;
-            re-enabling does not restore old sessions.
+          <h1 className="m-0 text-2xl font-bold text-ink sm:text-3xl">Owner accounts</h1>
+          <p className="mt-1.5 text-sm text-ink-muted">
+            Create, disable, or re-enable owner accounts. Disabling revokes all active sessions.
           </p>
         </div>
+
+        <button
+          type="button"
+          className={`${BTN_PRIMARY} w-full sm:w-auto`}
+          onClick={() => {
+            setModalError(null);
+            setCreateModalOpen(true);
+          }}
+        >
+          <PlusIcon />
+          <span>Add owner account</span>
+        </button>
       </div>
 
-      {error && (
-        <div className="alert alert-error" role="alert">
-          {error}
-        </div>
-      )}
-      {actionNotice && (
-        <div className="alert alert-success" role="status">
-          {actionNotice}
-        </div>
-      )}
-      {actionError && (
-        <div className="alert alert-error" role="alert">
-          {actionError}
-        </div>
-      )}
+      {error && <Alert variant="error">{error}</Alert>}
+      {actionNotice && <Alert variant="success">{actionNotice}</Alert>}
+      {actionError && <Alert variant="error">{actionError}</Alert>}
 
-      <div className="card wide-card section-card">
-        <h2>Create Owner Account</h2>
-        <form onSubmit={handleCreate} className="inline-grid-form">
-          <div className="field">
-            <label htmlFor="owner-name">Name</label>
-            <input
-              id="owner-name"
-              type="text"
-              maxLength={120}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={creating}
-              required
-            />
+      <div className={`${CARD_CLASS} p-5 sm:p-6`}>
+        {loading ? (
+          <p className="m-0 py-6 text-center text-sm text-ink-muted" aria-busy="true">
+            Loading owner accounts...
+          </p>
+        ) : owners.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-border-strong bg-surface-subtle p-6 text-center">
+            <p className="m-0 text-sm text-ink-muted">No owner accounts found yet.</p>
           </div>
-          <div className="field">
-            <label htmlFor="owner-email">Email</label>
-            <input
-              id="owner-email"
-              type="email"
-              maxLength={254}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              disabled={creating}
-              required
-            />
+        ) : (
+          <>
+            <div className="space-y-3 md:hidden">
+              {owners.map((owner) => (
+                <article
+                  key={owner.id}
+                  className={`space-y-3 rounded-xl border border-border p-4 ${
+                    owner.is_active ? 'bg-surface-subtle/40' : 'bg-[#f4f6f5] text-ink-muted'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-display text-base font-bold text-ink">{owner.name}</div>
+                      <div className="truncate text-xs text-ink-muted">{owner.email}</div>
+                    </div>
+                    <ActiveBadge
+                      active={owner.is_active}
+                      activeLabel="Active"
+                      inactiveLabel="Disabled"
+                    />
+                  </div>
+
+                  <div className="space-y-1 text-sm">
+                    <div className="font-medium text-ink">{owner.venue_name ?? '—'}</div>
+                    {owner.venue_location && (
+                      <div className="text-xs text-ink-muted">{owner.venue_location}</div>
+                    )}
+                    <div className="text-xs text-ink-secondary">
+                      Phone: {owner.phone ?? '—'}
+                    </div>
+                    <div className="text-xs text-ink-muted tabular-nums">
+                      Created: {new Date(owner.created_at).toLocaleDateString()}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`${owner.is_active ? BTN_DANGER : BTN_PRIMARY} w-full`}
+                    disabled={busyId === owner.id}
+                    onClick={() => void handleToggleActive(owner)}
+                  >
+                    {busyId === owner.id
+                      ? 'Updating...'
+                      : owner.is_active
+                        ? 'Disable account'
+                        : 'Re-enable account'}
+                  </button>
+                </article>
+              ))}
+            </div>
+
+            <div className="hidden overflow-x-auto rounded-lg border border-border md:block">
+              <table className="w-full min-w-[740px] border-collapse text-sm">
+                <thead className="bg-surface-subtle text-left text-xs font-semibold text-ink-secondary">
+                  <tr>
+                    <th scope="col" className="border-b border-border px-4 py-3">
+                      Owner
+                    </th>
+                    <th scope="col" className="border-b border-border px-4 py-3">
+                      Venue
+                    </th>
+                    <th scope="col" className="border-b border-border px-4 py-3">
+                      Phone
+                    </th>
+                    <th scope="col" className="border-b border-border px-4 py-3">
+                      Status
+                    </th>
+                    <th scope="col" className="border-b border-border px-4 py-3">
+                      Created
+                    </th>
+                    <th scope="col" className="border-b border-border px-4 py-3 text-right">
+                      Action
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/80">
+                  {owners.map((owner) => (
+                    <tr
+                      key={owner.id}
+                      className={
+                        owner.is_active
+                          ? 'hover:bg-surface-subtle/50'
+                          : 'bg-[#f6f8f7] text-ink-muted'
+                      }
+                    >
+                      <td className="px-4 py-3.5">
+                        <div className="font-medium text-ink">{owner.name}</div>
+                        <div className="text-xs text-ink-muted">{owner.email}</div>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="font-medium text-ink">{owner.venue_name ?? '—'}</div>
+                        {owner.venue_location && (
+                          <div className="text-xs text-ink-muted">{owner.venue_location}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 text-ink-secondary whitespace-nowrap">
+                        {owner.phone ?? '—'}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <ActiveBadge
+                          active={owner.is_active}
+                          activeLabel="Active"
+                          inactiveLabel="Disabled"
+                        />
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-ink-muted tabular-nums whitespace-nowrap">
+                        {new Date(owner.created_at).toLocaleDateString()}
+                      </td>
+                      <td className="px-4 py-3.5 text-right">
+                        <button
+                          type="button"
+                          className={owner.is_active ? BTN_DANGER : BTN_PRIMARY}
+                          disabled={busyId === owner.id}
+                          onClick={() => void handleToggleActive(owner)}
+                        >
+                          {busyId === owner.id
+                            ? 'Updating...'
+                            : owner.is_active
+                              ? 'Disable'
+                              : 'Re-enable'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+
+      <Modal
+        open={createModalOpen}
+        title="Add owner account"
+        subtitle="Creates the owner login, their venue, and default venue settings together."
+        size="lg"
+        busy={creating}
+        onClose={() => setCreateModalOpen(false)}
+      >
+        <form onSubmit={handleCreate} className="space-y-4">
+          {modalError && <Alert variant="error">{modalError}</Alert>}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="owner-name" className={LABEL_CLASS}>
+                Owner name
+              </label>
+              <input
+                id="owner-name"
+                type="text"
+                maxLength={120}
+                className={CONTROL_CLASS}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={creating}
+                required
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="owner-email" className={LABEL_CLASS}>
+                Email
+              </label>
+              <input
+                id="owner-email"
+                type="email"
+                maxLength={254}
+                className={CONTROL_CLASS}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                disabled={creating}
+                required
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="owner-password" className={LABEL_CLASS}>
+                Temporary password
+              </label>
+              <input
+                id="owner-password"
+                type="password"
+                minLength={8}
+                maxLength={128}
+                className={CONTROL_CLASS}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={creating}
+                required
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="owner-phone" className={LABEL_CLASS}>
+                Phone <span className="font-normal text-ink-muted">(optional)</span>
+              </label>
+              <input
+                id="owner-phone"
+                type="text"
+                maxLength={30}
+                className={CONTROL_CLASS}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                disabled={creating}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="owner-venue-name" className={LABEL_CLASS}>
+                Venue name
+              </label>
+              <input
+                id="owner-venue-name"
+                type="text"
+                maxLength={120}
+                className={CONTROL_CLASS}
+                value={venueName}
+                onChange={(e) => setVenueName(e.target.value)}
+                disabled={creating}
+                required
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="owner-venue-location" className={LABEL_CLASS}>
+                Venue location <span className="font-normal text-ink-muted">(optional)</span>
+              </label>
+              <input
+                id="owner-venue-location"
+                type="text"
+                maxLength={200}
+                className={CONTROL_CLASS}
+                value={venueLocation}
+                onChange={(e) => setVenueLocation(e.target.value)}
+                disabled={creating}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <label htmlFor="owner-payment-instructions" className={LABEL_CLASS}>
+                Payment instructions <span className="font-normal text-ink-muted">(optional)</span>
+              </label>
+              <input
+                id="owner-payment-instructions"
+                type="text"
+                maxLength={1000}
+                className={CONTROL_CLASS}
+                value={paymentInstructions}
+                onChange={(e) => setPaymentInstructions(e.target.value)}
+                disabled={creating}
+                placeholder="e.g. GCash 0917-xxx-xxxx"
+              />
+            </div>
           </div>
-          <div className="field">
-            <label htmlFor="owner-password">Temporary password</label>
-            <input
-              id="owner-password"
-              type="password"
-              minLength={8}
-              maxLength={128}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              className={BTN_SECONDARY}
               disabled={creating}
-              required
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="owner-phone">
-              Phone <span className="optional">(optional)</span>
-            </label>
-            <input
-              id="owner-phone"
-              type="text"
-              maxLength={30}
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              disabled={creating}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="owner-venue-name">Venue name</label>
-            <input
-              id="owner-venue-name"
-              type="text"
-              maxLength={120}
-              value={venueName}
-              onChange={(e) => setVenueName(e.target.value)}
-              disabled={creating}
-              required
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="owner-venue-location">
-              Venue location <span className="optional">(optional)</span>
-            </label>
-            <input
-              id="owner-venue-location"
-              type="text"
-              maxLength={200}
-              value={venueLocation}
-              onChange={(e) => setVenueLocation(e.target.value)}
-              disabled={creating}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="owner-payment-instructions">
-              Payment instructions <span className="optional">(optional)</span>
-            </label>
-            <input
-              id="owner-payment-instructions"
-              type="text"
-              maxLength={1000}
-              value={paymentInstructions}
-              onChange={(e) => setPaymentInstructions(e.target.value)}
-              disabled={creating}
-              placeholder="e.g. GCash 0917-xxx-xxxx"
-            />
-          </div>
-          <div className="field field-action">
-            <button type="submit" className="btn btn-primary" disabled={creating}>
-              {creating ? 'Creating...' : 'Create owner'}
+              onClick={() => setCreateModalOpen(false)}
+            >
+              Cancel
+            </button>
+            <button type="submit" className={BTN_PRIMARY} disabled={creating}>
+              {creating ? 'Creating...' : 'Create owner account'}
             </button>
           </div>
         </form>
-      </div>
-
-      <div className="card wide-card section-card">
-        <h2>Existing Owner Accounts</h2>
-        {loading ? (
-          <p aria-busy="true">Loading owner accounts...</p>
-        ) : owners.length === 0 ? (
-          <p className="muted">No owner accounts found.</p>
-        ) : (
-          <div className="grid-scroll">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Email</th>
-                  <th>Venue</th>
-                  <th>Phone</th>
-                  <th>Status</th>
-                  <th>Created</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {owners.map((owner) => (
-                  <tr key={owner.id} className={owner.is_active ? undefined : 'row-inactive'}>
-                    <td>{owner.name}</td>
-                    <td>{owner.email}</td>
-                    <td>
-                      <div>{owner.venue_name ?? '—'}</div>
-                      {owner.venue_location && (
-                        <div className="field-hint">{owner.venue_location}</div>
-                      )}
-                    </td>
-                    <td>{owner.phone ?? '—'}</td>
-                    <td>
-                      <span
-                        className={`badge ${owner.is_active ? 'badge-active' : 'badge-inactive'}`}
-                      >
-                        {owner.is_active ? 'Active' : 'Disabled'}
-                      </span>
-                    </td>
-                    <td>{new Date(owner.created_at).toLocaleDateString()}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${owner.is_active ? 'btn-danger' : 'btn-primary'}`}
-                        disabled={busyId === owner.id}
-                        onClick={() => void handleToggleActive(owner)}
-                      >
-                        {busyId === owner.id
-                          ? 'Updating...'
-                          : owner.is_active
-                            ? 'Disable'
-                            : 'Re-enable'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      </Modal>
     </section>
   );
 }

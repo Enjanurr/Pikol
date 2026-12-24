@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Alert } from '../../components/Alert';
+import { BlockIcon, PlusIcon, RefreshIcon } from '../../components/Icons';
+import { Modal } from '../../components/Modal';
+import { KindBadge, StatusBadge } from '../../components/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
 import {
@@ -13,7 +17,16 @@ import {
   type BookingKind,
   type BookingStatus,
   type OwnerBookingsResponse,
+  type OwnerBookingView,
 } from '../../lib/booking-api';
+import {
+  BTN_DANGER,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  CARD_CLASS,
+  CONTROL_CLASS,
+  LABEL_CLASS,
+} from '../../lib/ui';
 import {
   fetchManagedVenues,
   fetchOwnerCourts,
@@ -52,6 +65,11 @@ export function OwnerBookingsPage() {
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
   const limit = 20;
+
+  // Modals
+  const [walkInModalOpen, setWalkInModalOpen] = useState(false);
+  const [blockModalOpen, setBlockModalOpen] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Inline confirm actions
   const [confirmAction, setConfirmAction] = useState<{
@@ -147,11 +165,12 @@ export function OwnerBookingsPage() {
   const handleWalkInSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!settings) return;
+    setModalError(null);
     setActionError(null);
     setActionNotice(null);
 
     if (!walkInCourtId || !walkInDate || !guestName.trim()) {
-      setActionError('Please choose a court, date, and guest name for the walk-in.');
+      setModalError('Choose a court, date, and guest name for the walk-in.');
       return;
     }
 
@@ -166,12 +185,13 @@ export function OwnerBookingsPage() {
       });
       setGuestName('');
       setGuestPhone('');
+      setWalkInModalOpen(false);
       setActionNotice(
         `Walk-in confirmed for ${res.booking.court_name} (${res.currency} ${res.booking.total_price}).`,
       );
       await loadBookings();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Could not create walk-in booking.');
+      setModalError(err instanceof ApiError ? err.message : 'Could not create walk-in booking.');
     } finally {
       setWalkInSubmitting(false);
     }
@@ -180,11 +200,12 @@ export function OwnerBookingsPage() {
   const handleBlockSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!settings) return;
+    setModalError(null);
     setActionError(null);
     setActionNotice(null);
 
     if (!blockCourtId || !blockDate || !blockNote.trim()) {
-      setActionError('Please choose a court, date, and reason for the maintenance block.');
+      setModalError('Choose a court, date, and reason for the maintenance block.');
       return;
     }
 
@@ -197,10 +218,11 @@ export function OwnerBookingsPage() {
         note: blockNote.trim(),
       });
       setBlockNote('');
-      setActionNotice(`Maintenance block created for ${res.booking.court_name}.`);
+      setBlockModalOpen(false);
+      setActionNotice(`Maintenance block saved for ${res.booking.court_name}.`);
       await loadBookings();
     } catch (err) {
-      setActionError(
+      setModalError(
         err instanceof ApiError ? err.message : 'Could not create maintenance block.',
       );
     } finally {
@@ -215,10 +237,10 @@ export function OwnerBookingsPage() {
     try {
       if (type === 'cancel') {
         await cancelBooking(bookingId);
-        setActionNotice('Booking cancelled. The slot is now open again.');
+        setActionNotice('Booking cancelled. The court slot is open again.');
       } else {
         await markBookingNoShow(bookingId);
-        setActionNotice('Marked as NO_SHOW. The slot is now free for walk-ins.');
+        setActionNotice('Marked as no-show. The slot is now free for walk-ins.');
       }
       setConfirmAction(null);
       await loadBookings();
@@ -243,239 +265,150 @@ export function OwnerBookingsPage() {
     setPage(1);
   };
 
+  const renderBookingDetails = (booking: OwnerBookingView) => {
+    if (booking.kind === 'ONLINE') {
+      return (
+        <>
+          <div className="font-medium text-ink">{booking.booker_name ?? 'Booker'}</div>
+          {booking.booker_email && (
+            <div className="text-xs text-ink-muted">{booking.booker_email}</div>
+          )}
+        </>
+      );
+    }
+    if (booking.kind === 'WALK_IN') {
+      return (
+        <>
+          <div className="font-medium text-ink">{booking.guest_name}</div>
+          {booking.guest_phone && (
+            <div className="text-xs text-ink-muted">{booking.guest_phone}</div>
+          )}
+        </>
+      );
+    }
+    return <div className="text-ink-secondary">{booking.note}</div>;
+  };
+
+  const renderRowActions = (booking: OwnerBookingView) => {
+    if (!booking.can_mark_no_show && !booking.can_cancel) {
+      return <span className="text-xs text-ink-muted">—</span>;
+    }
+
+    if (confirmAction?.id === booking.id) {
+      return (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={BTN_DANGER}
+            disabled={busyId === booking.id}
+            onClick={() => void handleExecuteAction(booking.id, confirmAction.type)}
+          >
+            {busyId === booking.id
+              ? 'Working...'
+              : confirmAction.type === 'cancel'
+                ? 'Confirm cancel'
+                : 'Confirm no-show'}
+          </button>
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            disabled={busyId === booking.id}
+            onClick={() => setConfirmAction(null)}
+          >
+            Back
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex flex-wrap gap-2">
+        {booking.can_mark_no_show && (
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            onClick={() => setConfirmAction({ id: booking.id, type: 'no-show' })}
+          >
+            No-show
+          </button>
+        )}
+        {booking.can_cancel && (
+          <button
+            type="button"
+            className={BTN_DANGER}
+            onClick={() => setConfirmAction({ id: booking.id, type: 'cancel' })}
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+    );
+  };
+
   const bookings = data?.bookings ?? [];
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
 
   return (
-    <section className="page-container">
-      <div className="page-header">
+    <section className="space-y-5">
+      <div className="flex flex-col gap-4 border-b border-border pb-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1>Bookings &amp; Operations</h1>
-          <p className="subtitle">
-            Manage all bookings, record walk-ins (current hour allowed), add maintenance blocks, and
-            mark no-shows.
+          <h1 className="m-0 text-2xl font-bold text-ink sm:text-3xl">Bookings</h1>
+          <p className="mt-1.5 text-sm text-ink-muted">
+            Track reservations, record walk-ins, block maintenance hours, and mark no-shows.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={loading}
-          onClick={() => void loadBookings()}
-        >
-          Refresh
-        </button>
-      </div>
 
-      {error && (
-        <div className="alert alert-error" role="alert">
-          {error}
-        </div>
-      )}
-      {actionNotice && (
-        <div className="alert alert-success" role="status">
-          {actionNotice}
-        </div>
-      )}
-      {actionError && (
-        <div className="alert alert-error" role="alert">
-          {actionError}
-        </div>
-      )}
-
-      <div className="ops-forms-grid">
-        <div className="card wide-card">
-          <h2>New Walk-In</h2>
-          <form onSubmit={handleWalkInSubmit} className="auth-form">
-            <div className="inline-grid-form">
-              <div className="field">
-                <label htmlFor="walkin-court">Court</label>
-                <select
-                  id="walkin-court"
-                  value={walkInCourtId}
-                  onChange={(e) => setWalkInCourtId(e.target.value)}
-                  disabled={walkInSubmitting || activeCourts.length === 0}
-                  required
-                >
-                  {activeCourts.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({settings?.currency ?? 'PHP'} {c.hourly_rate}/hr)
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="walkin-date">Date</label>
-                <input
-                  id="walkin-date"
-                  type="date"
-                  value={walkInDate}
-                  onChange={(e) => setWalkInDate(e.target.value)}
-                  disabled={walkInSubmitting}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="walkin-start">Start</label>
-                <select
-                  id="walkin-start"
-                  value={walkInStartHour}
-                  onChange={(e) => setWalkInStartHour(Number(e.target.value))}
-                  disabled={walkInSubmitting}
-                >
-                  {startHours.map((h) => (
-                    <option key={h} value={h}>
-                      {formatHourLabel(h)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="walkin-end">End</label>
-                <select
-                  id="walkin-end"
-                  value={walkInEndHour}
-                  onChange={(e) => setWalkInEndHour(Number(e.target.value))}
-                  disabled={walkInSubmitting}
-                >
-                  {endHours.map((h) => (
-                    <option key={h} value={h}>
-                      {formatHourLabel(h)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="inline-grid-form">
-              <div className="field">
-                <label htmlFor="walkin-guest">Guest name</label>
-                <input
-                  id="walkin-guest"
-                  type="text"
-                  maxLength={120}
-                  value={guestName}
-                  onChange={(e) => setGuestName(e.target.value)}
-                  disabled={walkInSubmitting}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="walkin-phone">
-                  Guest phone <span className="optional">(optional)</span>
-                </label>
-                <input
-                  id="walkin-phone"
-                  type="text"
-                  maxLength={30}
-                  value={guestPhone}
-                  onChange={(e) => setGuestPhone(e.target.value)}
-                  disabled={walkInSubmitting}
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={walkInSubmitting || activeCourts.length === 0}
-            >
-              {walkInSubmitting ? 'Creating...' : 'Create walk-in'}
-            </button>
-          </form>
-        </div>
-
-        <div className="card wide-card">
-          <h2>Maintenance Block</h2>
-          <form onSubmit={handleBlockSubmit} className="auth-form">
-            <div className="inline-grid-form">
-              <div className="field">
-                <label htmlFor="block-court">Court</label>
-                <select
-                  id="block-court"
-                  value={blockCourtId}
-                  onChange={(e) => setBlockCourtId(e.target.value)}
-                  disabled={blockSubmitting || activeCourts.length === 0}
-                  required
-                >
-                  {activeCourts.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="block-date">Date</label>
-                <input
-                  id="block-date"
-                  type="date"
-                  value={blockDate}
-                  onChange={(e) => setBlockDate(e.target.value)}
-                  disabled={blockSubmitting}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="block-start">Start</label>
-                <select
-                  id="block-start"
-                  value={blockStartHour}
-                  onChange={(e) => setBlockStartHour(Number(e.target.value))}
-                  disabled={blockSubmitting}
-                >
-                  {startHours.map((h) => (
-                    <option key={h} value={h}>
-                      {formatHourLabel(h)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="block-end">End</label>
-                <select
-                  id="block-end"
-                  value={blockEndHour}
-                  onChange={(e) => setBlockEndHour(Number(e.target.value))}
-                  disabled={blockSubmitting}
-                >
-                  {endHours.map((h) => (
-                    <option key={h} value={h}>
-                      {formatHourLabel(h)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="field">
-              <label htmlFor="block-note">Reason / note</label>
-              <input
-                id="block-note"
-                type="text"
-                maxLength={500}
-                value={blockNote}
-                onChange={(e) => setBlockNote(e.target.value)}
-                disabled={blockSubmitting}
-                placeholder="e.g. Net repair or court resurfacing"
-                required
-              />
-            </div>
-            <button
-              type="submit"
-              className="btn btn-secondary"
-              disabled={blockSubmitting || activeCourts.length === 0}
-            >
-              {blockSubmitting ? 'Blocking...' : 'Create block'}
-            </button>
-          </form>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={BTN_PRIMARY}
+            disabled={activeCourts.length === 0 || !settings}
+            onClick={() => {
+              setModalError(null);
+              setWalkInModalOpen(true);
+            }}
+          >
+            <PlusIcon />
+            <span>Record walk-in</span>
+          </button>
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            disabled={activeCourts.length === 0 || !settings}
+            onClick={() => {
+              setModalError(null);
+              setBlockModalOpen(true);
+            }}
+          >
+            <BlockIcon />
+            <span>Block hours</span>
+          </button>
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            disabled={loading}
+            onClick={() => void loadBookings()}
+          >
+            <RefreshIcon />
+            <span>Refresh</span>
+          </button>
         </div>
       </div>
 
-      <div className="card wide-card section-card">
-        <h2>All Bookings</h2>
-        <div className="filter-bar">
+      {error && <Alert variant="error">{error}</Alert>}
+      {actionNotice && <Alert variant="success">{actionNotice}</Alert>}
+      {actionError && <Alert variant="error">{actionError}</Alert>}
+
+      <div className={`${CARD_CLASS} p-5 sm:p-6 space-y-5`}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 xl:items-end">
           {isAdmin && venues.length > 0 && (
-            <div className="field">
-              <label htmlFor="filter-venue">Venue</label>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="filter-venue" className={LABEL_CLASS}>
+                Venue
+              </label>
               <select
                 id="filter-venue"
+                className={CONTROL_CLASS}
                 value={venueFilter}
                 onChange={(e) => {
                   setVenueFilter(e.target.value);
@@ -493,10 +426,14 @@ export function OwnerBookingsPage() {
               </select>
             </div>
           )}
-          <div className="field">
-            <label htmlFor="filter-status">Status</label>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="filter-status" className={LABEL_CLASS}>
+              Status
+            </label>
             <select
               id="filter-status"
+              className={CONTROL_CLASS}
               value={statusFilter}
               onChange={(e) => {
                 setStatusFilter(e.target.value as BookingStatus | '');
@@ -504,18 +441,22 @@ export function OwnerBookingsPage() {
               }}
             >
               <option value="">All statuses</option>
-              <option value="PENDING">PENDING</option>
-              <option value="CONFIRMED">CONFIRMED</option>
-              <option value="COMPLETED">COMPLETED</option>
-              <option value="NO_SHOW">NO_SHOW</option>
-              <option value="CANCELLED">CANCELLED</option>
-              <option value="EXPIRED">EXPIRED</option>
+              <option value="PENDING">Pending</option>
+              <option value="CONFIRMED">Confirmed</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="NO_SHOW">No-show</option>
+              <option value="CANCELLED">Cancelled</option>
+              <option value="EXPIRED">Expired</option>
             </select>
           </div>
-          <div className="field">
-            <label htmlFor="filter-kind">Kind</label>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="filter-kind" className={LABEL_CLASS}>
+              Kind
+            </label>
             <select
               id="filter-kind"
+              className={CONTROL_CLASS}
               value={kindFilter}
               onChange={(e) => {
                 setKindFilter(e.target.value as BookingKind | '');
@@ -523,15 +464,19 @@ export function OwnerBookingsPage() {
               }}
             >
               <option value="">All kinds</option>
-              <option value="ONLINE">ONLINE</option>
-              <option value="WALK_IN">WALK_IN</option>
-              <option value="BLOCK">BLOCK</option>
+              <option value="ONLINE">Online</option>
+              <option value="WALK_IN">Walk-in</option>
+              <option value="BLOCK">Maintenance block</option>
             </select>
           </div>
-          <div className="field">
-            <label htmlFor="filter-court">Court</label>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="filter-court" className={LABEL_CLASS}>
+              Court
+            </label>
             <select
               id="filter-court"
+              className={CONTROL_CLASS}
               value={courtFilter}
               onChange={(e) => {
                 setCourtFilter(e.target.value);
@@ -547,11 +492,15 @@ export function OwnerBookingsPage() {
               ))}
             </select>
           </div>
-          <div className="field">
-            <label htmlFor="filter-from">From</label>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="filter-from" className={LABEL_CLASS}>
+              From
+            </label>
             <input
               id="filter-from"
               type="date"
+              className={CONTROL_CLASS}
               value={dateFrom}
               onChange={(e) => {
                 setDateFrom(e.target.value);
@@ -559,11 +508,15 @@ export function OwnerBookingsPage() {
               }}
             />
           </div>
-          <div className="field">
-            <label htmlFor="filter-to">To</label>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="filter-to" className={LABEL_CLASS}>
+              To
+            </label>
             <input
               id="filter-to"
               type="date"
+              className={CONTROL_CLASS}
               value={dateTo}
               onChange={(e) => {
                 setDateTo(e.target.value);
@@ -571,123 +524,118 @@ export function OwnerBookingsPage() {
               }}
             />
           </div>
-          <div className="field field-action">
-            <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>
+
+          <div className="flex flex-col justify-end">
+            <button type="button" className={`${BTN_SECONDARY} w-full`} onClick={clearFilters}>
               Clear filters
             </button>
           </div>
         </div>
 
         {loading ? (
-          <p aria-busy="true">Loading bookings...</p>
+          <p className="m-0 py-6 text-center text-sm text-ink-muted" aria-busy="true">
+            Loading bookings...
+          </p>
         ) : bookings.length === 0 ? (
-          <p className="muted">No bookings match the current filters.</p>
+          <div className="rounded-lg border border-dashed border-border-strong bg-surface-subtle p-6 text-center">
+            <p className="m-0 text-sm text-ink-muted">No bookings match the current filters.</p>
+          </div>
         ) : (
           <>
-            <div className="grid-scroll">
-              <table className="data-table">
-                <thead>
+            <div className="space-y-3 md:hidden">
+              {bookings.map((booking) => (
+                <article
+                  key={booking.id}
+                  className="space-y-3 rounded-xl border border-border bg-surface-subtle/50 p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-display text-base font-bold text-ink">
+                        {booking.court_name}
+                      </div>
+                      {isAdmin && (
+                        <div className="text-xs text-ink-muted">{booking.venue_name}</div>
+                      )}
+                    </div>
+                    <StatusBadge status={booking.status} />
+                  </div>
+
+                  <div className="space-y-1.5 text-sm">
+                    <div className="text-ink-secondary tabular-nums">
+                      {formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <KindBadge kind={booking.kind} />
+                      <span className="font-semibold text-ink tabular-nums">
+                        {data!.currency} {booking.total_price}
+                      </span>
+                    </div>
+                    <div className="pt-0.5">{renderBookingDetails(booking)}</div>
+                  </div>
+
+                  {renderRowActions(booking)}
+                </article>
+              ))}
+            </div>
+
+            <div className="hidden overflow-x-auto rounded-lg border border-border md:block">
+              <table className="w-full min-w-[780px] border-collapse text-sm">
+                <thead className="bg-surface-subtle text-left text-xs font-semibold text-ink-secondary">
                   <tr>
-                    <th>Court</th>
-                    {isAdmin && <th>Venue</th>}
-                    <th>Time</th>
-                    <th>Kind</th>
-                    <th>Details</th>
-                    <th>Total</th>
-                    <th>Status</th>
-                    <th>Actions</th>
+                    <th scope="col" className="border-b border-border px-4 py-3">
+                      Court
+                    </th>
+                    {isAdmin && (
+                      <th scope="col" className="border-b border-border px-4 py-3">
+                        Venue
+                      </th>
+                    )}
+                    <th scope="col" className="border-b border-border px-4 py-3">
+                      Schedule
+                    </th>
+                    <th scope="col" className="border-b border-border px-4 py-3">
+                      Kind
+                    </th>
+                    <th scope="col" className="border-b border-border px-4 py-3">
+                      Details
+                    </th>
+                    <th scope="col" className="border-b border-border px-4 py-3">
+                      Total
+                    </th>
+                    <th scope="col" className="border-b border-border px-4 py-3">
+                      Status
+                    </th>
+                    <th scope="col" className="border-b border-border px-4 py-3 text-right">
+                      Actions
+                    </th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-border/80">
                   {bookings.map((booking) => (
-                    <tr key={booking.id}>
-                      <td>{booking.court_name}</td>
-                      {isAdmin && <td>{booking.venue_name}</td>}
-                      <td>{formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}</td>
-                      <td>
-                        <span className="badge">{booking.kind}</span>
+                    <tr key={booking.id} className="hover:bg-surface-subtle/50">
+                      <td className="px-4 py-3.5 font-medium text-ink whitespace-nowrap">
+                        {booking.court_name}
                       </td>
-                      <td>
-                        {booking.kind === 'ONLINE' && (
-                          <>
-                            <div>{booking.booker_name ?? 'Booker'}</div>
-                            {booking.booker_email && (
-                              <div className="field-hint">{booking.booker_email}</div>
-                            )}
-                          </>
-                        )}
-                        {booking.kind === 'WALK_IN' && (
-                          <>
-                            <div>{booking.guest_name}</div>
-                            {booking.guest_phone && (
-                              <div className="field-hint">{booking.guest_phone}</div>
-                            )}
-                          </>
-                        )}
-                        {booking.kind === 'BLOCK' && <div>{booking.note}</div>}
+                      {isAdmin && (
+                        <td className="px-4 py-3.5 text-ink-secondary whitespace-nowrap">
+                          {booking.venue_name}
+                        </td>
+                      )}
+                      <td className="px-4 py-3.5 text-ink-secondary tabular-nums whitespace-nowrap">
+                        {formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}
                       </td>
-                      <td>
+                      <td className="px-4 py-3.5">
+                        <KindBadge kind={booking.kind} />
+                      </td>
+                      <td className="px-4 py-3.5">{renderBookingDetails(booking)}</td>
+                      <td className="px-4 py-3.5 font-semibold text-ink tabular-nums whitespace-nowrap">
                         {data!.currency} {booking.total_price}
                       </td>
-                      <td>
-                        <span className={`badge status-badge status-${booking.status}`}>
-                          {booking.status}
-                        </span>
+                      <td className="px-4 py-3.5">
+                        <StatusBadge status={booking.status} />
                       </td>
-                      <td>
-                        <div className="row-actions">
-                          {confirmAction?.id === booking.id ? (
-                            <div className="inline-confirm">
-                              <button
-                                type="button"
-                                className="btn btn-danger btn-sm"
-                                disabled={busyId === booking.id}
-                                onClick={() =>
-                                  void handleExecuteAction(booking.id, confirmAction.type)
-                                }
-                              >
-                                {busyId === booking.id
-                                  ? 'Working...'
-                                  : confirmAction.type === 'cancel'
-                                    ? 'Confirm cancel'
-                                    : 'Confirm no-show'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                disabled={busyId === booking.id}
-                                onClick={() => setConfirmAction(null)}
-                              >
-                                Back
-                              </button>
-                            </div>
-                          ) : (
-                            <>
-                              {booking.can_mark_no_show && (
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  onClick={() =>
-                                    setConfirmAction({ id: booking.id, type: 'no-show' })
-                                  }
-                                >
-                                  No-show
-                                </button>
-                              )}
-                              {booking.can_cancel && (
-                                <button
-                                  type="button"
-                                  className="btn btn-danger btn-sm"
-                                  onClick={() =>
-                                    setConfirmAction({ id: booking.id, type: 'cancel' })
-                                  }
-                                >
-                                  Cancel
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </div>
+                      <td className="px-4 py-3.5">
+                        <div className="flex justify-end">{renderRowActions(booking)}</div>
                       </td>
                     </tr>
                   ))}
@@ -695,14 +643,14 @@ export function OwnerBookingsPage() {
               </table>
             </div>
 
-            <div className="pagination-row">
-              <span className="field-hint">
+            <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
+              <span className="text-xs text-ink-muted tabular-nums">
                 Page {data!.page} of {totalPages} ({data!.total} total)
               </span>
-              <div className="row-actions">
+              <div className="flex gap-2">
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
+                  className={BTN_SECONDARY}
                   disabled={page <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
                 >
@@ -710,7 +658,7 @@ export function OwnerBookingsPage() {
                 </button>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
+                  className={BTN_SECONDARY}
                   disabled={page >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 >
@@ -721,6 +669,262 @@ export function OwnerBookingsPage() {
           </>
         )}
       </div>
+
+      <Modal
+        open={walkInModalOpen}
+        title="Record walk-in"
+        subtitle="Current hour bookings are allowed, including slots freed by a no-show."
+        busy={walkInSubmitting}
+        onClose={() => setWalkInModalOpen(false)}
+      >
+        <form onSubmit={handleWalkInSubmit} className="space-y-4">
+          {modalError && <Alert variant="error">{modalError}</Alert>}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <label htmlFor="walkin-court" className={LABEL_CLASS}>
+                Court
+              </label>
+              <select
+                id="walkin-court"
+                className={CONTROL_CLASS}
+                value={walkInCourtId}
+                onChange={(e) => setWalkInCourtId(e.target.value)}
+                disabled={walkInSubmitting || activeCourts.length === 0}
+                required
+              >
+                {activeCourts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({settings?.currency ?? 'PHP'} {c.hourly_rate}/hr)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <label htmlFor="walkin-date" className={LABEL_CLASS}>
+                Date
+              </label>
+              <input
+                id="walkin-date"
+                type="date"
+                className={CONTROL_CLASS}
+                value={walkInDate}
+                onChange={(e) => setWalkInDate(e.target.value)}
+                disabled={walkInSubmitting}
+                required
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="walkin-start" className={LABEL_CLASS}>
+                Start hour
+              </label>
+              <select
+                id="walkin-start"
+                className={CONTROL_CLASS}
+                value={walkInStartHour}
+                onChange={(e) => setWalkInStartHour(Number(e.target.value))}
+                disabled={walkInSubmitting}
+              >
+                {startHours.map((h) => (
+                  <option key={h} value={h}>
+                    {formatHourLabel(h)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="walkin-end" className={LABEL_CLASS}>
+                End hour
+              </label>
+              <select
+                id="walkin-end"
+                className={CONTROL_CLASS}
+                value={walkInEndHour}
+                onChange={(e) => setWalkInEndHour(Number(e.target.value))}
+                disabled={walkInSubmitting}
+              >
+                {endHours.map((h) => (
+                  <option key={h} value={h}>
+                    {formatHourLabel(h)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="walkin-guest" className={LABEL_CLASS}>
+                Guest name
+              </label>
+              <input
+                id="walkin-guest"
+                type="text"
+                maxLength={120}
+                className={CONTROL_CLASS}
+                value={guestName}
+                onChange={(e) => setGuestName(e.target.value)}
+                disabled={walkInSubmitting}
+                required
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="walkin-phone" className={LABEL_CLASS}>
+                Guest phone <span className="font-normal text-ink-muted">(optional)</span>
+              </label>
+              <input
+                id="walkin-phone"
+                type="text"
+                maxLength={30}
+                className={CONTROL_CLASS}
+                value={guestPhone}
+                onChange={(e) => setGuestPhone(e.target.value)}
+                disabled={walkInSubmitting}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              className={BTN_SECONDARY}
+              disabled={walkInSubmitting}
+              onClick={() => setWalkInModalOpen(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className={BTN_PRIMARY}
+              disabled={walkInSubmitting || activeCourts.length === 0}
+            >
+              {walkInSubmitting ? 'Saving...' : 'Save walk-in'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={blockModalOpen}
+        title="Block court hours"
+        subtitle="Reserve hours for repairs, cleaning, or private venue maintenance."
+        busy={blockSubmitting}
+        onClose={() => setBlockModalOpen(false)}
+      >
+        <form onSubmit={handleBlockSubmit} className="space-y-4">
+          {modalError && <Alert variant="error">{modalError}</Alert>}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <label htmlFor="block-court" className={LABEL_CLASS}>
+                Court
+              </label>
+              <select
+                id="block-court"
+                className={CONTROL_CLASS}
+                value={blockCourtId}
+                onChange={(e) => setBlockCourtId(e.target.value)}
+                disabled={blockSubmitting || activeCourts.length === 0}
+                required
+              >
+                {activeCourts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <label htmlFor="block-date" className={LABEL_CLASS}>
+                Date
+              </label>
+              <input
+                id="block-date"
+                type="date"
+                className={CONTROL_CLASS}
+                value={blockDate}
+                onChange={(e) => setBlockDate(e.target.value)}
+                disabled={blockSubmitting}
+                required
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="block-start" className={LABEL_CLASS}>
+                Start hour
+              </label>
+              <select
+                id="block-start"
+                className={CONTROL_CLASS}
+                value={blockStartHour}
+                onChange={(e) => setBlockStartHour(Number(e.target.value))}
+                disabled={blockSubmitting}
+              >
+                {startHours.map((h) => (
+                  <option key={h} value={h}>
+                    {formatHourLabel(h)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="block-end" className={LABEL_CLASS}>
+                End hour
+              </label>
+              <select
+                id="block-end"
+                className={CONTROL_CLASS}
+                value={blockEndHour}
+                onChange={(e) => setBlockEndHour(Number(e.target.value))}
+                disabled={blockSubmitting}
+              >
+                {endHours.map((h) => (
+                  <option key={h} value={h}>
+                    {formatHourLabel(h)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <label htmlFor="block-note" className={LABEL_CLASS}>
+                Reason / note
+              </label>
+              <input
+                id="block-note"
+                type="text"
+                maxLength={500}
+                className={CONTROL_CLASS}
+                value={blockNote}
+                onChange={(e) => setBlockNote(e.target.value)}
+                disabled={blockSubmitting}
+                placeholder="e.g. Net repair or court resurfacing"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              className={BTN_SECONDARY}
+              disabled={blockSubmitting}
+              onClick={() => setBlockModalOpen(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className={BTN_PRIMARY}
+              disabled={blockSubmitting || activeCourts.length === 0}
+            >
+              {blockSubmitting ? 'Saving...' : 'Save block'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </section>
   );
 }

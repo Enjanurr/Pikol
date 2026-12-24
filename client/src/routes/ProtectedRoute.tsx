@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import type { Role } from '../lib/api-client';
+import { BTN_SECONDARY, CARD_CLASS } from '../lib/ui';
 
 interface ProtectedRouteProps {
   allowedRoles: readonly Role[];
@@ -14,8 +15,14 @@ export function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) 
 
   if (loading) {
     return (
-      <section className="card status-card" aria-busy="true">
-        <p>Checking your session...</p>
+      <section className={`${CARD_CLASS} mx-auto max-w-md p-6`} aria-busy="true">
+        <div className="flex items-center gap-3">
+          <span
+            className="h-5 w-5 animate-spin rounded-full border-2 border-brand border-t-transparent"
+            aria-hidden="true"
+          />
+          <p className="m-0 text-sm text-ink-secondary">Checking your session...</p>
+        </div>
       </section>
     );
   }
@@ -27,12 +34,17 @@ export function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) 
 
   if (!allowedRoles.includes(user.role)) {
     return (
-      <section className="card status-card" role="alert">
-        <h1>Not authorized</h1>
-        <p>Your account ({user.role}) does not have permission to view this page.</p>
-        <Link className="btn btn-secondary" to="/">
-          Back to home
-        </Link>
+      <section className={`${CARD_CLASS} mx-auto max-w-lg p-6 sm:p-8`} role="alert">
+        <h1 className="m-0 text-2xl font-bold text-ink">Access restricted</h1>
+        <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+          Your {user.role.toLowerCase()} account does not have permission to open this page. Return
+          to court availability or use a link in your menu.
+        </p>
+        <div className="mt-5">
+          <Link className={BTN_SECONDARY} to="/">
+            Go to availability
+          </Link>
+        </div>
       </section>
     );
   }

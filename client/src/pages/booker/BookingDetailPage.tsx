@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { Alert } from '../../components/Alert';
+import { ClockIcon } from '../../components/Icons';
+import { StatusBadge } from '../../components/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
 import {
@@ -9,6 +12,14 @@ import {
   uploadBookingProof,
   type BookingDetailResponse,
 } from '../../lib/booking-api';
+import {
+  BTN_DANGER,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  CARD_CLASS,
+  CONTROL_CLASS,
+  LABEL_CLASS,
+} from '../../lib/ui';
 
 function formatCountdown(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -52,7 +63,7 @@ export function BookingDetailPage() {
       setServerOffsetMs(Date.parse(res.server_now) - Date.now());
       setNowMs(Date.now());
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to load booking.');
+      setError(err instanceof ApiError ? err.message : 'Unable to load this booking.');
     } finally {
       setLoading(false);
     }
@@ -71,7 +82,7 @@ export function BookingDetailPage() {
   const handleUpload = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!detail || !file) {
-      setUploadError('Please choose a JPEG, PNG, or WebP payment proof image.');
+      setUploadError('Choose a JPEG, PNG, or WebP payment proof image before uploading.');
       return;
     }
 
@@ -83,7 +94,7 @@ export function BookingDetailPage() {
       setDetail({ ...detail, booking: res.booking, server_now: res.server_now });
       setServerOffsetMs(Date.parse(res.server_now) - Date.now());
       setFile(null);
-      setUploadNotice('Payment proof uploaded. Your booking is now awaiting review.');
+      setUploadNotice('Payment proof uploaded. Your booking is now awaiting staff review.');
     } catch (err) {
       if (err instanceof ApiError) {
         setUploadError(err.message);
@@ -91,7 +102,7 @@ export function BookingDetailPage() {
           await load();
         }
       } else {
-        setUploadError('Unable to upload payment proof right now.');
+        setUploadError('Unable to upload payment proof. Try again in a moment.');
       }
     } finally {
       setUploading(false);
@@ -108,7 +119,7 @@ export function BookingDetailPage() {
       setDetail(res);
       setServerOffsetMs(Date.parse(res.server_now) - Date.now());
       setConfirmCancel(false);
-      setCancelNotice('Booking cancelled. The slot is now open again.');
+      setCancelNotice('Booking cancelled. The court slot is open again.');
     } catch (err) {
       setCancelError(err instanceof ApiError ? err.message : 'Unable to cancel booking.');
       if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
@@ -122,20 +133,22 @@ export function BookingDetailPage() {
 
   if (loading) {
     return (
-      <section className="card status-card" aria-busy="true">
-        <p>Loading booking details...</p>
+      <section className={`${CARD_CLASS} mx-auto max-w-2xl p-6 sm:p-8`} aria-busy="true">
+        <p className="m-0 text-sm text-ink-muted">Loading booking details...</p>
       </section>
     );
   }
 
   if (error || !detail) {
     return (
-      <section className="card status-card" role="alert">
-        <h1>Booking unavailable</h1>
-        <p className="subtitle">{error ?? 'Booking not found.'}</p>
-        <Link className="btn btn-secondary" to="/my-bookings">
-          Go to My Bookings
-        </Link>
+      <section className={`${CARD_CLASS} mx-auto max-w-lg p-6 sm:p-8`} role="alert">
+        <h1 className="m-0 text-2xl font-bold text-ink">Booking unavailable</h1>
+        <p className="mt-2 text-sm text-ink-muted">{error ?? 'We could not find that booking.'}</p>
+        <div className="mt-5">
+          <Link className={BTN_SECONDARY} to="/my-bookings">
+            View my bookings
+          </Link>
+        </div>
       </section>
     );
   }
@@ -145,205 +158,207 @@ export function BookingDetailPage() {
   const remainingMs = booking.expires_at
     ? Math.max(0, Date.parse(booking.expires_at) - serverNowEstimateMs)
     : 0;
-  const holdExpired = booking.status === 'EXPIRED' || (booking.status === 'PENDING' && remainingMs === 0);
+  const holdExpired =
+    booking.status === 'EXPIRED' || (booking.status === 'PENDING' && remainingMs === 0);
+  const effectiveStatus = holdExpired ? 'EXPIRED' : booking.status;
 
   return (
-    <section className="card status-card">
-      <div className="detail-header">
-        <h1>Booking Status</h1>
-        <span className={`badge status-badge status-${holdExpired ? 'EXPIRED' : booking.status}`}>
-          {holdExpired ? 'EXPIRED' : booking.status}
-        </span>
+    <section className={`${CARD_CLASS} mx-auto max-w-2xl overflow-hidden`}>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 sm:px-7 sm:py-5">
+        <h1 className="m-0 text-2xl font-bold text-ink">Booking status</h1>
+        <StatusBadge status={effectiveStatus} />
       </div>
 
-      {uploadNotice && (
-        <div className="alert alert-success" role="status">
-          {uploadNotice}
-        </div>
-      )}
-      {uploadError && (
-        <div className="alert alert-error" role="alert">
-          {uploadError}
-        </div>
-      )}
-      {cancelNotice && (
-        <div className="alert alert-success" role="status">
-          {cancelNotice}
-        </div>
-      )}
-      {cancelError && (
-        <div className="alert alert-error" role="alert">
-          {cancelError}
-        </div>
-      )}
-      {booking.status === 'CANCELLED' && booking.rejection_reason && (
-        <div className="alert alert-error" role="alert">
-          <strong>Payment proof rejected:</strong> {booking.rejection_reason}
-        </div>
-      )}
+      <div className="space-y-5 p-5 sm:p-7">
+        {uploadNotice && <Alert variant="success">{uploadNotice}</Alert>}
+        {uploadError && <Alert variant="error">{uploadError}</Alert>}
+        {cancelNotice && <Alert variant="success">{cancelNotice}</Alert>}
+        {cancelError && <Alert variant="error">{cancelError}</Alert>}
+        {booking.status === 'CANCELLED' && booking.rejection_reason && (
+          <Alert variant="error">
+            <strong>Payment proof rejected:</strong> {booking.rejection_reason}
+          </Alert>
+        )}
 
-      <dl className="summary-list">
-        <div>
-          <dt>Venue</dt>
-          <dd>
-            {booking.venue_name}
-            {booking.venue_location ? ` (${booking.venue_location})` : ''}
-          </dd>
-        </div>
-        <div>
-          <dt>Court</dt>
-          <dd>
-            {booking.court_name} ({booking.court_type})
-          </dd>
-        </div>
-        <div>
-          <dt>Time</dt>
-          <dd>{formatVenueRange(booking.start_at, booking.end_at, timezone)}</dd>
-        </div>
-        <div>
-          <dt>Total price</dt>
-          <dd>
-            <strong>
+        {booking.status === 'PENDING' && !booking.proof_submitted && !holdExpired && (
+          <div className="rounded-xl border border-[#f2d58b] bg-[#fff9e8] p-5 text-center">
+            <div className="inline-flex items-center gap-1.5 text-sm font-medium text-[#7c4d00]">
+              <ClockIcon className="h-4 w-4" />
+              <span>Time left to upload payment proof</span>
+            </div>
+            <div className="mt-1 font-display text-4xl font-bold tracking-tight text-[#5c3900] tabular-nums">
+              {formatCountdown(remainingMs)}
+            </div>
+          </div>
+        )}
+
+        {booking.status === 'PENDING' && !booking.proof_submitted && !holdExpired && booking.payment_instructions && (
+          <Alert variant="info">
+            <strong className="block font-semibold">Payment instructions</strong>
+            <span className="mt-1 block whitespace-pre-wrap">{booking.payment_instructions}</span>
+          </Alert>
+        )}
+
+        {booking.status === 'PENDING' && booking.proof_submitted && !holdExpired && (
+          <Alert variant="info">
+            <strong>Awaiting review.</strong> Payment proof was uploaded and cannot be replaced.
+            {booking.expires_at && (
+              <> Review deadline: {new Date(booking.expires_at).toLocaleString()}.</>
+            )}
+          </Alert>
+        )}
+
+        {holdExpired && (
+          <Alert variant="warning">
+            <strong>Hold expired.</strong> This slot is open again on the availability grid.
+          </Alert>
+        )}
+
+        <dl className="divide-y divide-border text-sm">
+          <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+            <dt className="text-ink-muted">Venue</dt>
+            <dd className="m-0 font-medium text-ink sm:text-right">
+              {booking.venue_name}
+              {booking.venue_location ? ` (${booking.venue_location})` : ''}
+            </dd>
+          </div>
+          <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+            <dt className="text-ink-muted">Court</dt>
+            <dd className="m-0 font-medium text-ink sm:text-right">
+              {booking.court_name} ({booking.court_type})
+            </dd>
+          </div>
+          <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+            <dt className="text-ink-muted">Schedule</dt>
+            <dd className="m-0 font-medium text-ink tabular-nums sm:text-right">
+              {formatVenueRange(booking.start_at, booking.end_at, timezone)}
+            </dd>
+          </div>
+          <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+            <dt className="font-semibold text-ink">Total price</dt>
+            <dd className="m-0 font-display text-lg font-bold text-brand tabular-nums sm:text-right">
               {currency} {booking.total_price}
-            </strong>
-          </dd>
-        </div>
-        {booking.payment_reference && (
-          <div>
-            <dt>Payment reference</dt>
-            <dd>{booking.payment_reference}</dd>
+            </dd>
           </div>
-        )}
-        {booking.rejection_reason && (
-          <div>
-            <dt>Rejection reason</dt>
-            <dd>{booking.rejection_reason}</dd>
-          </div>
-        )}
-      </dl>
-
-      {booking.status === 'PENDING' && !booking.proof_submitted && !holdExpired && (
-        <>
-          <div className="countdown-box">
-            <div className="countdown-label">Time left to upload payment proof</div>
-            <div className="countdown-value">{formatCountdown(remainingMs)}</div>
-          </div>
-          {booking.payment_instructions && (
-            <div className="alert alert-info" style={{ marginTop: '0.75rem' }}>
-              <strong>Payment instructions:</strong> {booking.payment_instructions}
+          {booking.payment_reference && (
+            <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+              <dt className="text-ink-muted">Payment reference</dt>
+              <dd className="m-0 font-medium text-ink sm:text-right">{booking.payment_reference}</dd>
             </div>
           )}
-        </>
-      )}
-
-      {booking.status === 'PENDING' && booking.proof_submitted && !holdExpired && (
-        <div className="alert alert-info" role="status">
-          <strong>Awaiting review.</strong> Payment proof was submitted and cannot be replaced.
-          {booking.expires_at && (
-            <> Review deadline: {new Date(booking.expires_at).toLocaleString()}.</>
+          {booking.rejection_reason && (
+            <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+              <dt className="text-ink-muted">Rejection reason</dt>
+              <dd className="m-0 font-medium text-[#7a1914] sm:text-right">
+                {booking.rejection_reason}
+              </dd>
+            </div>
           )}
-        </div>
-      )}
+        </dl>
 
-      {holdExpired && (
-        <div className="alert alert-warning" role="alert">
-          <strong>Hold expired.</strong> This slot is open again for booking.
-        </div>
-      )}
-
-      {user?.role === 'BOOKER' &&
-        booking.status === 'PENDING' &&
-        !booking.proof_submitted &&
-        !holdExpired && (
-          <form onSubmit={handleUpload} className="auth-form" style={{ marginTop: '1rem' }}>
-            <div className="field">
-              <label htmlFor="proof-file">Payment proof image (JPEG, PNG, or WebP, max 5 MB)</label>
-              <input
-                id="proof-file"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                disabled={uploading}
-                required
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="proof-ref">
-                Payment reference <span className="optional">(optional)</span>
-              </label>
-              <input
-                id="proof-ref"
-                type="text"
-                maxLength={120}
-                value={reference}
-                onChange={(e) => setReference(e.target.value)}
-                disabled={uploading}
-                placeholder="e.g. GCash Ref #123456"
-              />
-            </div>
-
-            <button type="submit" className="btn btn-primary" disabled={uploading}>
-              {uploading ? 'Uploading...' : 'Submit payment proof'}
-            </button>
-            <small className="field-hint">
-              Payment proof can be uploaded once. For privacy, uploaded proof files are visible to
-              venue staff only.
-            </small>
-          </form>
-        )}
-
-      {booking.can_cancel && (
-        <div className="inline-confirm-box" style={{ marginTop: '1rem' }}>
-          {confirmCancel ? (
-            <>
-              <p className="field-hint" style={{ margin: '0 0 0.5rem' }}>
-                Cancel this booking and reopen the slot?
-              </p>
-              <div className="actions-row">
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  disabled={cancelling}
-                  onClick={() => void handleCancel()}
-                >
-                  {cancelling ? 'Cancelling...' : 'Confirm cancel'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={cancelling}
-                  onClick={() => setConfirmCancel(false)}
-                >
-                  Keep booking
-                </button>
-              </div>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-danger btn-sm"
-              onClick={() => {
-                setCancelError(null);
-                setCancelNotice(null);
-                setConfirmCancel(true);
-              }}
+        {user?.role === 'BOOKER' &&
+          booking.status === 'PENDING' &&
+          !booking.proof_submitted &&
+          !holdExpired && (
+            <form
+              onSubmit={handleUpload}
+              className="space-y-4 rounded-xl border border-border bg-surface-subtle p-4 sm:p-5"
             >
-              Cancel booking
-            </button>
-          )}
-        </div>
-      )}
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="proof-file" className={LABEL_CLASS}>
+                  Payment proof image
+                </label>
+                <input
+                  id="proof-file"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className={`${CONTROL_CLASS} max-w-full file:mr-3 file:rounded-md file:border-0 file:bg-brand-soft file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-brand hover:file:bg-[#d3efe1]`}
+                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                  disabled={uploading}
+                  required
+                />
+                <small className="text-xs text-ink-muted">JPEG, PNG, or WebP up to 5 MB.</small>
+              </div>
 
-      <div className="actions-row" style={{ marginTop: '1.25rem' }}>
-        {user?.role === 'BOOKER' && (
-          <Link className="btn btn-secondary" to="/my-bookings">
-            My Bookings
-          </Link>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="proof-ref" className={LABEL_CLASS}>
+                  Payment reference <span className="font-normal text-ink-muted">(optional)</span>
+                </label>
+                <input
+                  id="proof-ref"
+                  type="text"
+                  maxLength={120}
+                  className={CONTROL_CLASS}
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  disabled={uploading}
+                  placeholder="e.g. GCash Ref #123456"
+                />
+              </div>
+
+              <button type="submit" className={`${BTN_PRIMARY} w-full sm:w-auto`} disabled={uploading}>
+                {uploading ? 'Uploading...' : 'Upload payment proof'}
+              </button>
+
+              <p className="m-0 text-xs leading-relaxed text-ink-muted">
+                Proof can be uploaded once. For privacy, uploaded receipts are visible to venue
+                staff only.
+              </p>
+            </form>
+          )}
+
+        {booking.can_cancel && (
+          <div className="border-t border-border pt-4">
+            {confirmCancel ? (
+              <div className="space-y-3">
+                <p className="m-0 text-sm text-ink-secondary">
+                  Cancel this booking and reopen the court slot for others?
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className={BTN_DANGER}
+                    disabled={cancelling}
+                    onClick={() => void handleCancel()}
+                  >
+                    {cancelling ? 'Cancelling...' : 'Confirm cancellation'}
+                  </button>
+                  <button
+                    type="button"
+                    className={BTN_SECONDARY}
+                    disabled={cancelling}
+                    onClick={() => setConfirmCancel(false)}
+                  >
+                    Keep booking
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className={BTN_DANGER}
+                onClick={() => {
+                  setCancelError(null);
+                  setCancelNotice(null);
+                  setConfirmCancel(true);
+                }}
+              >
+                Cancel booking
+              </button>
+            )}
+          </div>
         )}
-        <Link className="btn btn-secondary" to="/">
-          Availability Grid
-        </Link>
+
+        <div className="flex flex-wrap gap-2.5 border-t border-border pt-4">
+          {user?.role === 'BOOKER' && (
+            <Link className={BTN_SECONDARY} to="/my-bookings">
+              My bookings
+            </Link>
+          )}
+          <Link className={BTN_SECONDARY} to="/">
+            Browse availability
+          </Link>
+        </div>
       </div>
     </section>
   );

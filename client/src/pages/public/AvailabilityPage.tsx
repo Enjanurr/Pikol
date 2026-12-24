@@ -1,22 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Alert } from '../../components/Alert';
+import { CheckIcon, RefreshIcon } from '../../components/Icons';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
+import {
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  CARD_CLASS,
+  CONTROL_CLASS,
+  LABEL_CLASS,
+  SLOT_STATE_LABELS,
+  SLOT_STATE_STYLES,
+} from '../../lib/ui';
 import {
   fetchAvailability,
   fetchPublicVenues,
   type AvailabilityCourt,
   type AvailabilityResponse,
   type PublicVenue,
-  type SlotState,
 } from '../../lib/venue-api';
-
-const STATE_LABELS: Record<SlotState, string> = {
-  open: 'Open',
-  held: 'Held',
-  booked: 'Booked',
-  blocked: 'Blocked',
-};
 
 interface SelectedRange {
   courtId: string;
@@ -55,7 +58,7 @@ export function AvailabilityPage() {
       if (err instanceof ApiError) {
         setError(err.message);
       } else {
-        setError('Unable to load court availability right now.');
+        setError('Unable to load court availability. Refresh to try again.');
       }
     } finally {
       setLoading(false);
@@ -114,7 +117,7 @@ export function AvailabilityPage() {
     if (slotIdx === min - 1 || slotIdx === max + 1) {
       if (sorted.length >= data.max_hours_per_booking) {
         setSelectionError(
-          `You can book at most ${data.max_hours_per_booking} consecutive hours at once.`,
+          `You can reserve up to ${data.max_hours_per_booking} consecutive hours in one booking.`,
         );
         return;
       }
@@ -155,173 +158,228 @@ export function AvailabilityPage() {
   };
 
   return (
-    <section className="page-container">
-      <div className="page-header">
-        <div>
-          <h1>Court Availability</h1>
-          <p className="subtitle">
+    <section className="space-y-5">
+      <div className="flex flex-col gap-4 border-b border-border pb-5 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0">
+          <h1 className="m-0 text-2xl font-bold text-ink sm:text-3xl">Court availability</h1>
+          <p className="mt-1.5 max-w-2xl text-sm text-ink-muted sm:text-[15px]">
             {data
-              ? `Times shown in venue timezone (${data.timezone}). Select consecutive open slots on one court to book.`
-              : 'Live hourly court availability.'}
+              ? `Showing hours for ${data.venue.name} in ${data.timezone}. Pick consecutive open hours on one court.`
+              : 'Pick consecutive open hours on a court to hold your slot.'}
           </p>
         </div>
 
-        <div className="date-picker-group">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_auto_auto] sm:items-end">
           {venues.length > 1 && (
-            <>
-              <label htmlFor="availability-venue">Venue</label>
+            <div className="flex flex-col gap-1.5 sm:min-w-[200px]">
+              <label htmlFor="availability-venue" className={LABEL_CLASS}>
+                Venue
+              </label>
               <select
                 id="availability-venue"
+                className={CONTROL_CLASS}
                 value={selectedVenueId}
                 onChange={(e) => handleVenueChange(e.target.value)}
               >
                 {venues.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}
-                    {v.location ? ` (${v.location})` : ''}
+                    {v.location ? ` — ${v.location}` : ''}
                   </option>
                 ))}
               </select>
-            </>
+            </div>
           )}
-          <label htmlFor="availability-date">Date</label>
-          <input
-            id="availability-date"
-            type="date"
-            value={selectedDate}
-            min={data?.min_date}
-            max={data?.max_date}
-            onChange={(e) => handleDateChange(e.target.value)}
-          />
+
+          <div className="flex flex-col gap-1.5 sm:min-w-[165px]">
+            <label htmlFor="availability-date" className={LABEL_CLASS}>
+              Date
+            </label>
+            <input
+              id="availability-date"
+              type="date"
+              className={CONTROL_CLASS}
+              value={selectedDate}
+              min={data?.min_date}
+              max={data?.max_date}
+              onChange={(e) => handleDateChange(e.target.value)}
+            />
+          </div>
+
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
+            className={BTN_SECONDARY}
             onClick={() => void load(selectedDate || undefined, selectedVenueId || undefined)}
             disabled={loading}
           >
-            Refresh
+            <RefreshIcon />
+            <span>Refresh</span>
           </button>
         </div>
       </div>
 
       {isStaff && (
-        <div className="alert alert-info">
-          Signed in as <strong>{user.role}</strong>. Online bookings are for BOOKER accounts only.
-        </div>
+        <Alert variant="info">
+          Signed in as <strong>{user.role.toLowerCase()}</strong>. Online reservations are limited to
+          player accounts. Use Bookings to record walk-ins or maintenance blocks.
+        </Alert>
       )}
 
-      <div className="legend" aria-label="Slot status legend">
+      <div className="flex flex-wrap items-center gap-2" aria-label="Slot status legend">
         {(['open', 'held', 'booked', 'blocked'] as const).map((state) => (
-          <span key={state} className={`legend-item slot-pill slot-${state}`}>
-            {STATE_LABELS[state]}
+          <span
+            key={state}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${SLOT_STATE_STYLES[state]}`}
+          >
+            {SLOT_STATE_LABELS[state]}
           </span>
         ))}
       </div>
 
-      {error && (
-        <div className="alert alert-error" role="alert">
-          {error}
-        </div>
-      )}
-      {selectionError && (
-        <div className="alert alert-warning" role="alert">
-          {selectionError}
-        </div>
-      )}
-
-      {selectedCourt && selectedSlots.length > 0 && data && (
-        <div className="selection-bar" role="region" aria-label="Selected time slots">
-          <div>
-            <strong>{selectedCourt.name}</strong> · {data.date} · {selectedSlots[0].label}–
-            {String(selectedSlots[selectedSlots.length - 1].hour + 1).padStart(2, '0')}:00 (
-            {selectedSlots.length} hr{selectedSlots.length > 1 ? 's' : ''}) · Est.{' '}
-            <strong>
-              {data.currency} {selectedCourt.hourlyRate * selectedSlots.length}
-            </strong>
-          </div>
-          <div className="row-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setSelection(null)}
-            >
-              Clear
-            </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={handleContinue}>
-              {user ? 'Continue to confirm' : 'Sign in to book'}
-            </button>
-          </div>
-        </div>
-      )}
+      {error && <Alert variant="error">{error}</Alert>}
+      {selectionError && <Alert variant="warning">{selectionError}</Alert>}
 
       {loading ? (
-        <div className="card wide-card status-box" aria-busy="true">
-          <p>Loading court availability...</p>
+        <div className={`${CARD_CLASS} p-8 text-center`} aria-busy="true">
+          <p className="m-0 text-sm text-ink-muted">Loading live court availability...</p>
         </div>
       ) : data && data.courts.length === 0 ? (
-        <div className="card wide-card status-box">
-          <p>No active courts are currently available for booking.</p>
+        <div className={`${CARD_CLASS} p-8 text-center`}>
+          <p className="m-0 text-base font-semibold text-ink">No active courts right now</p>
+          <p className="mt-1.5 text-sm text-ink-muted">
+            Check back later or choose a different venue above.
+          </p>
         </div>
       ) : data && data.slots.length === 0 ? (
-        <div className="card wide-card status-box">
-          <p>No operating hours configured for this date.</p>
+        <div className={`${CARD_CLASS} p-8 text-center`}>
+          <p className="m-0 text-base font-semibold text-ink">No hours scheduled for this date</p>
+          <p className="mt-1.5 text-sm text-ink-muted">
+            Select another date to view available court slots.
+          </p>
         </div>
       ) : data ? (
-        <div className="grid-scroll">
-          <table className="availability-table">
-            <thead>
-              <tr>
-                <th className="sticky-col">Time</th>
-                {data.courts.map((court) => (
-                  <th key={court.id}>
-                    <div className="court-col-name">{court.name}</div>
-                    <div className="court-col-meta">
-                      {court.type} · {data.currency} {court.hourlyRate}/hr
-                    </div>
+        <div className={`${CARD_CLASS} overflow-hidden`}>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[520px] border-collapse">
+              <thead>
+                <tr className="bg-surface-subtle">
+                  <th
+                    scope="col"
+                    className="sticky left-0 z-10 w-[84px] border-b border-r border-border bg-surface-subtle px-3 py-3.5 text-left text-xs font-semibold text-ink-secondary"
+                  >
+                    Time
                   </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {data.slots.map((slot, slotIdx) => (
-                <tr key={slot.startAt}>
-                  <th scope="row" className="sticky-col time-cell">
-                    {slot.label}
-                  </th>
-                  {data.courts.map((court) => {
-                    const cell = court.slots[slotIdx];
-                    const state = cell?.state ?? 'open';
-                    const isSelected =
-                      selection?.courtId === court.id &&
-                      selection.slotIndices.includes(slotIdx);
+                  {data.courts.map((court) => (
+                    <th
+                      key={court.id}
+                      scope="col"
+                      className="min-w-[128px] border-b border-border px-3 py-3.5 text-center align-bottom"
+                    >
+                      <div className="font-display text-sm font-bold text-ink">{court.name}</div>
+                      <div className="mt-1 flex flex-col items-center gap-0.5 text-xs font-normal text-ink-muted">
+                        <span>{court.type}</span>
+                        <span className="font-medium text-ink-secondary tabular-nums">
+                          {data.currency} {court.hourlyRate}/hr
+                        </span>
+                      </div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/80">
+                {data.slots.map((slot, slotIdx) => (
+                  <tr key={slot.startAt} className="hover:bg-surface-subtle/50">
+                    <th
+                      scope="row"
+                      className="sticky left-0 z-10 border-r border-border bg-white px-3 py-2 text-left text-sm font-semibold text-ink tabular-nums"
+                    >
+                      {slot.label}
+                    </th>
+                    {data.courts.map((court) => {
+                      const cell = court.slots[slotIdx];
+                      const state = cell?.state ?? 'open';
+                      const isSelected =
+                        selection?.courtId === court.id &&
+                        selection.slotIndices.includes(slotIdx);
 
-                    if (state === 'open' && !isStaff) {
+                      if (state === 'open' && !isStaff) {
+                        return (
+                          <td key={court.id} className="px-2 py-2 text-center">
+                            <button
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => handleSlotClick(court, slotIdx)}
+                              className={`inline-flex min-h-[44px] w-full min-w-[96px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'border-brand bg-brand text-white shadow-sm'
+                                  : 'border-[#c2e4d3] bg-brand-soft text-brand hover:border-brand hover:bg-[#d3efe1]'
+                              }`}
+                            >
+                              {isSelected && <CheckIcon className="h-3.5 w-3.5 shrink-0" />}
+                              <span>{isSelected ? 'Selected' : SLOT_STATE_LABELS[state]}</span>
+                            </button>
+                          </td>
+                        );
+                      }
+
                       return (
-                        <td key={court.id}>
-                          <button
-                            type="button"
-                            className={`slot-pill slot-button ${isSelected ? 'slot-selected' : 'slot-open'}`}
-                            aria-pressed={isSelected}
-                            onClick={() => handleSlotClick(court, slotIdx)}
+                        <td key={court.id} className="px-2 py-2 text-center">
+                          <span
+                            className={`inline-flex min-h-[44px] w-full min-w-[96px] items-center justify-center rounded-lg border px-3 text-xs font-semibold ${SLOT_STATE_STYLES[state]}`}
                           >
-                            {isSelected ? 'Selected' : STATE_LABELS[state]}
-                          </button>
+                            {SLOT_STATE_LABELS[state]}
+                          </span>
                         </td>
                       );
-                    }
-
-                    return (
-                      <td key={court.id}>
-                        <span className={`slot-pill slot-${state}`}>{STATE_LABELS[state]}</span>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : null}
+
+      {selectedCourt && selectedSlots.length > 0 && data && (
+        <div
+          role="region"
+          aria-label="Selected time slots"
+          className="sticky bottom-3 z-20 rounded-xl border-2 border-brand bg-white p-4 shadow-[0_8px_24px_rgba(11,61,43,0.16)]"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:flex sm:flex-wrap sm:items-baseline">
+              <div>
+                <div className="font-display text-base font-bold text-ink">{selectedCourt.name}</div>
+                <div className="text-xs text-ink-muted">{data.date}</div>
+              </div>
+              <div>
+                <div className="font-semibold text-ink tabular-nums">
+                  {selectedSlots[0].label}–
+                  {String(selectedSlots[selectedSlots.length - 1].hour + 1).padStart(2, '0')}:00
+                </div>
+                <div className="text-xs text-ink-muted">
+                  {selectedSlots.length} {selectedSlots.length === 1 ? 'hour' : 'hours'}
+                </div>
+              </div>
+              <div className="col-span-2 pt-1 sm:col-span-1 sm:pt-0">
+                <span className="text-xs text-ink-muted">Estimated total </span>
+                <strong className="text-base font-bold text-brand tabular-nums">
+                  {data.currency} {selectedCourt.hourlyRate * selectedSlots.length}
+                </strong>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
+              <button type="button" className={BTN_SECONDARY} onClick={() => setSelection(null)}>
+                Clear
+              </button>
+              <button type="button" className={BTN_PRIMARY} onClick={handleContinue}>
+                {user ? 'Continue to confirm' : 'Sign in to book'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Alert } from '../../components/Alert';
 import { ApiError } from '../../lib/api-client';
 import { createBooking, formatVenueRange } from '../../lib/booking-api';
+import { BTN_PRIMARY, BTN_SECONDARY, CARD_CLASS } from '../../lib/ui';
 import { fetchAvailability, type AvailabilityCourt } from '../../lib/venue-api';
 
 export function BookingConfirmPage() {
@@ -21,6 +23,7 @@ export function BookingConfirmPage() {
   );
 
   const [court, setCourt] = useState<AvailabilityCourt | null>(null);
+  const [venueName, setVenueName] = useState('');
   const [currency, setCurrency] = useState('PHP');
   const [timezone, setTimezone] = useState('Asia/Manila');
   const [loading, setLoading] = useState(true);
@@ -50,10 +53,11 @@ export function BookingConfirmPage() {
         if (cancelled) return;
         setCurrency(res.currency);
         setTimezone(res.timezone);
+        setVenueName(res.venue.name);
         const found = res.courts.find((c) => c.id === courtId) ?? null;
         setCourt(found);
         if (!found) {
-          setError({ message: 'Selected court is no longer active.' });
+          setError({ message: 'Selected court is no longer active. Pick another court.' });
         }
       })
       .catch((err) => {
@@ -90,11 +94,11 @@ export function BookingConfirmPage() {
           status: err.status,
           message:
             err.status === 409
-              ? 'Slot just taken. Please pick another time on the grid.'
+              ? 'This slot was just taken. Return to the grid to pick another open time.'
               : err.message,
         });
       } else {
-        setError({ message: 'Unable to confirm booking right now.' });
+        setError({ message: 'Unable to confirm booking. Try again in a moment.' });
       }
     } finally {
       setSubmitting(false);
@@ -103,88 +107,109 @@ export function BookingConfirmPage() {
 
   if (!paramsValid) {
     return (
-      <section className="card status-card">
-        <h1>Select a slot first</h1>
-        <p className="subtitle">Choose open court hours on the availability grid to book.</p>
-        <Link className="btn btn-primary" to="/">
-          Back to availability grid
-        </Link>
+      <section className={`${CARD_CLASS} mx-auto max-w-lg p-6 sm:p-8`}>
+        <h1 className="m-0 text-2xl font-bold text-ink">Select a slot first</h1>
+        <p className="mt-2 text-sm text-ink-muted">
+          Choose open consecutive hours on the availability grid before confirming a reservation.
+        </p>
+        <div className="mt-5">
+          <Link className={BTN_PRIMARY} to="/">
+            Browse open courts
+          </Link>
+        </div>
       </section>
     );
   }
 
   return (
-    <section className="card status-card">
-      <h1>Confirm Booking</h1>
-      <p className="subtitle">Review your selected court and time. Final price is calculated by the server.</p>
+    <section className={`${CARD_CLASS} mx-auto max-w-xl p-6 sm:p-8`}>
+      <div className="border-b border-border pb-4">
+        <h1 className="m-0 text-2xl font-bold text-ink">Confirm reservation</h1>
+        <p className="mt-1.5 text-sm text-ink-muted">
+          Review your court and schedule. Final pricing is verified by the server when you hold the
+          slot.
+        </p>
+      </div>
 
       {error && (
-        <div className="alert alert-error" role="alert">
-          <p style={{ margin: 0 }}>{error.message}</p>
-          <div className="row-actions" style={{ marginTop: '0.6rem' }}>
-            {error.status === 409 && (
-              <Link className="btn btn-secondary btn-sm" to="/">
-                Refresh availability grid
-              </Link>
-            )}
-            {error.status === 422 && (
-              <Link className="btn btn-secondary btn-sm" to="/my-bookings">
-                Go to My Bookings
-              </Link>
-            )}
-          </div>
-        </div>
+        <Alert variant="error" className="mt-5">
+          <p className="m-0">{error.message}</p>
+          {(error.status === 409 || error.status === 422) && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {error.status === 409 && (
+                <Link className={BTN_SECONDARY} to="/">
+                  Refresh availability
+                </Link>
+              )}
+              {error.status === 422 && (
+                <Link className={BTN_SECONDARY} to="/my-bookings">
+                  View my bookings
+                </Link>
+              )}
+            </div>
+          )}
+        </Alert>
       )}
 
       {loading ? (
-        <p aria-busy="true">Loading court details...</p>
+        <p className="mt-6 text-sm text-ink-muted" aria-busy="true">
+          Loading court details...
+        </p>
       ) : court ? (
-        <>
-          <dl className="summary-list">
-            <div>
-              <dt>Court</dt>
-              <dd>
+        <div className="mt-5 space-y-6">
+          <dl className="divide-y divide-border text-sm">
+            {venueName && (
+              <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+                <dt className="text-ink-muted">Venue</dt>
+                <dd className="m-0 font-medium text-ink sm:text-right">{venueName}</dd>
+              </div>
+            )}
+            <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+              <dt className="text-ink-muted">Court</dt>
+              <dd className="m-0 font-medium text-ink sm:text-right">
                 {court.name} ({court.type})
               </dd>
             </div>
-            <div>
-              <dt>Time</dt>
-              <dd>{formatVenueRange(startAt, endAt, timezone)}</dd>
-            </div>
-            <div>
-              <dt>Duration</dt>
-              <dd>
-                {hours} hour{hours > 1 ? 's' : ''}
+            <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+              <dt className="text-ink-muted">Schedule</dt>
+              <dd className="m-0 font-medium text-ink tabular-nums sm:text-right">
+                {formatVenueRange(startAt, endAt, timezone)}
               </dd>
             </div>
-            <div>
-              <dt>Estimated total</dt>
-              <dd>
-                <strong>
-                  {currency} {court.hourlyRate * hours}
-                </strong>
+            <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+              <dt className="text-ink-muted">Duration</dt>
+              <dd className="m-0 font-medium text-ink tabular-nums sm:text-right">
+                {hours} {hours === 1 ? 'hour' : 'hours'}
+              </dd>
+            </div>
+            <div className="flex flex-col gap-0.5 py-3.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+              <dt className="font-semibold text-ink">Estimated total</dt>
+              <dd className="m-0 font-display text-xl font-bold text-brand tabular-nums sm:text-right">
+                {currency} {court.hourlyRate * hours}
               </dd>
             </div>
           </dl>
 
-          <div className="actions-row" style={{ marginTop: '1.25rem' }}>
+          <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
+            <Link className={BTN_SECONDARY} to="/">
+              Back to grid
+            </Link>
             <button
               type="button"
-              className="btn btn-primary"
+              className={BTN_PRIMARY}
               disabled={submitting}
               onClick={() => void handleConfirm()}
             >
-              {submitting ? 'Confirming...' : 'Confirm booking'}
+              {submitting ? 'Confirming...' : 'Confirm reservation'}
             </button>
-            <Link className="btn btn-secondary" to="/">
-              Back to grid
-            </Link>
           </div>
-        </>
+        </div>
       ) : (
-        <Link className="btn btn-secondary" to="/">
-          Back to availability grid
-        </Link>
+        <div className="mt-5">
+          <Link className={BTN_SECONDARY} to="/">
+            Back to availability
+          </Link>
+        </div>
       )}
     </section>
   );

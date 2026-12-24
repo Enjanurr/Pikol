@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Alert } from '../../components/Alert';
+import { PickleLogo } from '../../components/Icons';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError, getSafeRedirectPath } from '../../lib/api-client';
+import { BTN_PRIMARY, CARD_CLASS, CONTROL_CLASS, LABEL_CLASS } from '../../lib/ui';
 
 export function LoginPage() {
   const { user, loading, login } = useAuth();
@@ -23,7 +26,7 @@ export function LoginPage() {
     setError(null);
 
     if (!email.trim() || !password) {
-      setError('Please enter your email and password.');
+      setError('Enter your email and password to sign in.');
       return;
     }
 
@@ -35,7 +38,7 @@ export function LoginPage() {
       if (err instanceof ApiError) {
         setError(err.message);
       } else {
-        setError('Unable to sign in right now. Please try again.');
+        setError('Unable to sign in right now. Try again in a moment.');
       }
     } finally {
       setSubmitting(false);
@@ -43,24 +46,32 @@ export function LoginPage() {
   };
 
   return (
-    <section className="card auth-card">
-      <h1>Sign in</h1>
-      <p className="subtitle">Access your Pickle Court bookings and account.</p>
+    <section className={`${CARD_CLASS} mx-auto w-full max-w-md p-6 sm:p-8`}>
+      <div className="mb-6 flex items-center gap-3">
+        <PickleLogo className="h-10 w-10 shrink-0" />
+        <div>
+          <h1 className="m-0 text-2xl font-bold text-ink">Sign in</h1>
+          <p className="mt-0.5 text-sm text-ink-muted">Access your Pickle Court account.</p>
+        </div>
+      </div>
 
       {error && (
-        <div className="alert alert-error" role="alert">
+        <Alert variant="error" className="mb-5">
           {error}
-        </div>
+        </Alert>
       )}
 
-      <form onSubmit={handleSubmit} className="auth-form" noValidate>
-        <div className="field">
-          <label htmlFor="login-email">Email</label>
+      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="login-email" className={LABEL_CLASS}>
+            Email
+          </label>
           <input
             id="login-email"
             name="email"
             type="email"
             autoComplete="email"
+            className={CONTROL_CLASS}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
@@ -69,13 +80,16 @@ export function LoginPage() {
           />
         </div>
 
-        <div className="field">
-          <label htmlFor="login-password">Password</label>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="login-password" className={LABEL_CLASS}>
+            Password
+          </label>
           <input
             id="login-password"
             name="password"
             type="password"
             autoComplete="current-password"
+            className={CONTROL_CLASS}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
@@ -83,14 +97,17 @@ export function LoginPage() {
           />
         </div>
 
-        <button type="submit" className="btn btn-primary" disabled={submitting}>
+        <button type="submit" className={`${BTN_PRIMARY} w-full`} disabled={submitting}>
           {submitting ? 'Signing in...' : 'Sign in'}
         </button>
       </form>
 
-      <p className="auth-footer">
-        New here?{' '}
-        <Link to={`/register${searchParams.get('next') ? `?next=${encodeURIComponent(redirectTo)}` : ''}`}>
+      <p className="mt-6 text-center text-sm text-ink-muted">
+        New to Pickle Court?{' '}
+        <Link
+          className="font-semibold text-brand hover:underline"
+          to={`/register${searchParams.get('next') ? `?next=${encodeURIComponent(redirectTo)}` : ''}`}
+        >
           Create an account
         </Link>
       </p>

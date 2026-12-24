@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Alert } from '../../components/Alert';
+import { RefreshIcon } from '../../components/Icons';
+import { Modal } from '../../components/Modal';
 import { ApiError } from '../../lib/api-client';
 import {
   approveOwnerBooking,
@@ -9,6 +12,14 @@ import {
   type OwnerBookingsResponse,
   type OwnerBookingView,
 } from '../../lib/booking-api';
+import {
+  BTN_DANGER,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  CARD_CLASS,
+  LABEL_CLASS,
+  TEXTAREA_CLASS,
+} from '../../lib/ui';
 
 export function OwnerPaymentsPage() {
   const [data, setData] = useState<OwnerBookingsResponse | null>(null);
@@ -23,6 +34,7 @@ export function OwnerPaymentsPage() {
   const [proofError, setProofError] = useState<string | null>(null);
 
   const [rejectReason, setRejectReason] = useState('');
+  const [modalError, setModalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const loadQueue = useCallback(async () => {
@@ -51,6 +63,7 @@ export function OwnerPaymentsPage() {
       setProofUrl(null);
       setProofError(null);
       setProofLoading(false);
+      setModalError(null);
       return;
     }
 
@@ -61,6 +74,7 @@ export function OwnerPaymentsPage() {
     setProofError(null);
     setProofUrl(null);
     setRejectReason('');
+    setModalError(null);
 
     void fetchOwnerProofBlob(selected.id)
       .then((blob) => {
@@ -89,18 +103,22 @@ export function OwnerPaymentsPage() {
   const handleApprove = async () => {
     if (!selected) return;
     setSubmitting(true);
+    setModalError(null);
     setActionError(null);
     setActionNotice(null);
     try {
       await approveOwnerBooking(selected.id);
-      setActionNotice(`Approved booking for ${selected.court_name}.`);
+      setActionNotice(`Approved payment for ${selected.court_name}.`);
       setSelected(null);
       await loadQueue();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Unable to approve booking.');
+      const message = err instanceof ApiError ? err.message : 'Unable to approve booking.';
       if (err instanceof ApiError && (err.status === 409 || err.status === 410)) {
+        setActionError(message);
         setSelected(null);
         await loadQueue();
+      } else {
+        setModalError(message);
       }
     } finally {
       setSubmitting(false);
@@ -112,24 +130,28 @@ export function OwnerPaymentsPage() {
     if (!selected) return;
     const trimmed = rejectReason.trim();
     if (!trimmed) {
-      setActionError('Please enter a rejection reason.');
+      setModalError('Enter a rejection reason before rejecting payment.');
       return;
     }
 
     setSubmitting(true);
+    setModalError(null);
     setActionError(null);
     setActionNotice(null);
     try {
       await rejectOwnerBooking(selected.id, trimmed);
-      setActionNotice(`Rejected booking for ${selected.court_name}. The slot is now open again.`);
+      setActionNotice(`Rejected payment for ${selected.court_name}. The slot is open again.`);
       setSelected(null);
       setRejectReason('');
       await loadQueue();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Unable to reject booking.');
+      const message = err instanceof ApiError ? err.message : 'Unable to reject booking.';
       if (err instanceof ApiError && (err.status === 409 || err.status === 410)) {
+        setActionError(message);
         setSelected(null);
         await loadQueue();
+      } else {
+        setModalError(message);
       }
     } finally {
       setSubmitting(false);
@@ -139,93 +161,150 @@ export function OwnerPaymentsPage() {
   const bookings = data?.bookings ?? [];
 
   return (
-    <section className="page-container">
-      <div className="page-header">
+    <section className="space-y-5">
+      <div className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1>Payment Review</h1>
-          <p className="subtitle">
-            Review submitted payment proofs streamed securely through the server, then approve or
-            reject each pending booking.
+          <h1 className="m-0 text-2xl font-bold text-ink sm:text-3xl">Payment review</h1>
+          <p className="mt-1.5 text-sm text-ink-muted">
+            Inspect submitted receipts streamed securely through the server, then approve or reject.
           </p>
         </div>
         <button
           type="button"
-          className="btn btn-secondary btn-sm"
+          className={`${BTN_SECONDARY} w-full sm:w-auto`}
           disabled={loading}
           onClick={() => void loadQueue()}
         >
-          Refresh queue
+          <RefreshIcon />
+          <span>Refresh queue</span>
         </button>
       </div>
 
-      {error && (
-        <div className="alert alert-error" role="alert">
-          {error}
-        </div>
-      )}
-      {actionNotice && (
-        <div className="alert alert-success" role="status">
-          {actionNotice}
-        </div>
-      )}
-      {actionError && (
-        <div className="alert alert-error" role="alert">
-          {actionError}
-        </div>
-      )}
+      {error && <Alert variant="error">{error}</Alert>}
+      {actionNotice && <Alert variant="success">{actionNotice}</Alert>}
+      {actionError && <Alert variant="error">{actionError}</Alert>}
 
       {loading ? (
-        <div className="card wide-card" aria-busy="true">
-          <p>Loading payment proofs...</p>
+        <div className={`${CARD_CLASS} p-8 text-center`} aria-busy="true">
+          <p className="m-0 text-sm text-ink-muted">Loading payment proofs...</p>
         </div>
       ) : bookings.length === 0 ? (
-        <div className="card wide-card">
-          <p className="muted">No payment proofs awaiting review.</p>
+        <div className={`${CARD_CLASS} p-8 text-center`}>
+          <p className="m-0 text-base font-semibold text-ink">All caught up</p>
+          <p className="mt-1.5 text-sm text-ink-muted">
+            No payment proofs are waiting for review right now.
+          </p>
         </div>
       ) : (
-        <div className="card wide-card section-card">
-          <div className="grid-scroll">
-            <table className="data-table">
-              <thead>
+        <div className={`${CARD_CLASS} p-5 sm:p-6`}>
+          <div className="space-y-3 md:hidden">
+            {bookings.map((booking) => (
+              <article
+                key={booking.id}
+                className="space-y-3 rounded-xl border border-border bg-surface-subtle/50 p-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-display text-base font-bold text-ink">
+                      {booking.court_name}
+                    </div>
+                    <div className="text-xs text-ink-muted">
+                      {booking.booker_name ?? 'Unknown'}
+                    </div>
+                  </div>
+                  <div className="font-display text-base font-bold text-brand tabular-nums whitespace-nowrap">
+                    {data!.currency} {booking.total_price}
+                  </div>
+                </div>
+
+                <div className="space-y-1 text-sm text-ink-secondary">
+                  <div className="tabular-nums">
+                    {formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}
+                  </div>
+                  <div>Reference: {booking.payment_reference ?? 'None'}</div>
+                  <div className="text-xs text-ink-muted">
+                    Deadline:{' '}
+                    {booking.expires_at ? new Date(booking.expires_at).toLocaleString() : '—'}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className={`${BTN_PRIMARY} w-full`}
+                  onClick={() => {
+                    setActionError(null);
+                    setActionNotice(null);
+                    setSelected(booking);
+                  }}
+                >
+                  Review proof
+                </button>
+              </article>
+            ))}
+          </div>
+
+          <div className="hidden overflow-x-auto rounded-lg border border-border md:block">
+            <table className="w-full min-w-[720px] border-collapse text-sm">
+              <thead className="bg-surface-subtle text-left text-xs font-semibold text-ink-secondary">
                 <tr>
-                  <th>Court</th>
-                  <th>Time</th>
-                  <th>Booker</th>
-                  <th>Total</th>
-                  <th>Reference</th>
-                  <th>Review Deadline</th>
-                  <th>Action</th>
+                  <th scope="col" className="border-b border-border px-4 py-3">
+                    Court
+                  </th>
+                  <th scope="col" className="border-b border-border px-4 py-3">
+                    Schedule
+                  </th>
+                  <th scope="col" className="border-b border-border px-4 py-3">
+                    Player
+                  </th>
+                  <th scope="col" className="border-b border-border px-4 py-3">
+                    Total
+                  </th>
+                  <th scope="col" className="border-b border-border px-4 py-3">
+                    Reference
+                  </th>
+                  <th scope="col" className="border-b border-border px-4 py-3">
+                    Review deadline
+                  </th>
+                  <th scope="col" className="border-b border-border px-4 py-3 text-right">
+                    Action
+                  </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-border/80">
                 {bookings.map((booking) => (
-                  <tr key={booking.id}>
-                    <td>{booking.court_name}</td>
-                    <td>{formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}</td>
-                    <td>
-                      <div>{booking.booker_name ?? 'Unknown'}</div>
+                  <tr key={booking.id} className="hover:bg-surface-subtle/50">
+                    <td className="px-4 py-3.5 font-medium text-ink whitespace-nowrap">
+                      {booking.court_name}
+                    </td>
+                    <td className="px-4 py-3.5 text-ink-secondary tabular-nums whitespace-nowrap">
+                      {formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="font-medium text-ink">{booking.booker_name ?? 'Unknown'}</div>
                       {booking.booker_email && (
-                        <div className="field-hint">{booking.booker_email}</div>
+                        <div className="text-xs text-ink-muted">{booking.booker_email}</div>
                       )}
                     </td>
-                    <td>
+                    <td className="px-4 py-3.5 font-semibold text-ink tabular-nums whitespace-nowrap">
                       {data!.currency} {booking.total_price}
                     </td>
-                    <td>{booking.payment_reference ?? '—'}</td>
-                    <td>
+                    <td className="px-4 py-3.5 text-ink-secondary">
+                      {booking.payment_reference ?? '—'}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-ink-muted tabular-nums whitespace-nowrap">
                       {booking.expires_at ? new Date(booking.expires_at).toLocaleString() : '—'}
                     </td>
-                    <td>
+                    <td className="px-4 py-3.5 text-right">
                       <button
                         type="button"
-                        className="btn btn-primary btn-sm"
+                        className={BTN_PRIMARY}
                         onClick={() => {
                           setActionError(null);
                           setActionNotice(null);
                           setSelected(booking);
                         }}
                       >
-                        Review
+                        Review proof
                       </button>
                     </td>
                   </tr>
@@ -236,108 +315,113 @@ export function OwnerPaymentsPage() {
         </div>
       )}
 
-      {selected && (
-        <div className="card wide-card section-card review-panel">
-          <div className="detail-header">
-            <h2>Review Booking Proof</h2>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={submitting}
-              onClick={() => setSelected(null)}
-            >
-              Close
-            </button>
-          </div>
+      <Modal
+        open={Boolean(selected)}
+        title="Review payment proof"
+        subtitle={
+          selected ? `${selected.court_name} — ${selected.booker_name ?? 'Player'}` : undefined
+        }
+        size="xl"
+        busy={submitting}
+        onClose={() => setSelected(null)}
+      >
+        {selected && data && (
+          <div className="space-y-5">
+            {modalError && <Alert variant="error">{modalError}</Alert>}
 
-          <div className="review-grid">
-            <div>
-              <dl className="summary-list">
-                <div>
-                  <dt>Court</dt>
-                  <dd>
-                    {selected.court_name} ({selected.court_type})
-                  </dd>
-                </div>
-                <div>
-                  <dt>Time</dt>
-                  <dd>{formatVenueRange(selected.start_at, selected.end_at, data!.timezone)}</dd>
-                </div>
-                <div>
-                  <dt>Booker</dt>
-                  <dd>
-                    {selected.booker_name ?? 'Unknown'}
-                    {selected.booker_email ? ` (${selected.booker_email})` : ''}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Total</dt>
-                  <dd>
-                    <strong>
-                      {data!.currency} {selected.total_price}
-                    </strong>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Payment reference</dt>
-                  <dd>{selected.payment_reference ?? 'None provided'}</dd>
-                </div>
-                <div>
-                  <dt>Review deadline</dt>
-                  <dd>
-                    {selected.expires_at ? new Date(selected.expires_at).toLocaleString() : '—'}
-                  </dd>
-                </div>
-              </dl>
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
+              <div className="space-y-5">
+                <dl className="divide-y divide-border text-sm">
+                  <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
+                    <dt className="text-ink-muted">Court</dt>
+                    <dd className="m-0 font-medium text-ink sm:text-right">
+                      {selected.court_name} ({selected.court_type})
+                    </dd>
+                  </div>
+                  <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
+                    <dt className="text-ink-muted">Schedule</dt>
+                    <dd className="m-0 font-medium text-ink tabular-nums sm:text-right">
+                      {formatVenueRange(selected.start_at, selected.end_at, data.timezone)}
+                    </dd>
+                  </div>
+                  <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
+                    <dt className="text-ink-muted">Player</dt>
+                    <dd className="m-0 font-medium text-ink sm:text-right">
+                      {selected.booker_name ?? 'Unknown'}
+                      {selected.booker_email ? ` (${selected.booker_email})` : ''}
+                    </dd>
+                  </div>
+                  <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
+                    <dt className="font-semibold text-ink">Total due</dt>
+                    <dd className="m-0 font-display text-lg font-bold text-brand tabular-nums sm:text-right">
+                      {data.currency} {selected.total_price}
+                    </dd>
+                  </div>
+                  <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
+                    <dt className="text-ink-muted">Reference</dt>
+                    <dd className="m-0 font-medium text-ink sm:text-right">
+                      {selected.payment_reference ?? 'None provided'}
+                    </dd>
+                  </div>
+                  <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
+                    <dt className="text-ink-muted">Deadline</dt>
+                    <dd className="m-0 text-ink-secondary tabular-nums sm:text-right">
+                      {selected.expires_at ? new Date(selected.expires_at).toLocaleString() : '—'}
+                    </dd>
+                  </div>
+                </dl>
 
-              <div className="actions-row" style={{ marginTop: '1rem' }}>
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className={`${BTN_PRIMARY} w-full`}
                   disabled={submitting}
                   onClick={() => void handleApprove()}
                 >
                   {submitting ? 'Processing...' : 'Approve payment'}
                 </button>
+
+                <form
+                  onSubmit={handleReject}
+                  className="space-y-3 border-t border-border pt-4"
+                >
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="reject-reason" className={LABEL_CLASS}>
+                      Rejection reason <span className="font-normal text-ink-muted">(required)</span>
+                    </label>
+                    <textarea
+                      id="reject-reason"
+                      rows={3}
+                      maxLength={500}
+                      className={TEXTAREA_CLASS}
+                      value={rejectReason}
+                      onChange={(e) => setRejectReason(e.target.value)}
+                      disabled={submitting}
+                      placeholder="e.g. Amount does not match booking total or image is unreadable."
+                    />
+                  </div>
+                  <button type="submit" className={`${BTN_DANGER} w-full`} disabled={submitting}>
+                    {submitting ? 'Processing...' : 'Reject payment'}
+                  </button>
+                </form>
               </div>
 
-              <form onSubmit={handleReject} className="auth-form" style={{ marginTop: '1.25rem' }}>
-                <div className="field">
-                  <label htmlFor="reject-reason">Rejection reason (required to reject)</label>
-                  <textarea
-                    id="reject-reason"
-                    rows={3}
-                    maxLength={500}
-                    value={rejectReason}
-                    onChange={(e) => setRejectReason(e.target.value)}
-                    disabled={submitting}
-                    placeholder="e.g. Amount does not match booking total or image is unreadable."
+              <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-border bg-surface-subtle p-3">
+                {proofLoading && (
+                  <p className="m-0 text-sm text-ink-muted">Loading proof image...</p>
+                )}
+                {proofError && <Alert variant="error">{proofError}</Alert>}
+                {proofUrl && (
+                  <img
+                    src={proofUrl}
+                    alt={`Payment proof for ${selected.court_name}`}
+                    className="max-h-[480px] w-full rounded-lg object-contain"
                   />
-                </div>
-                <button type="submit" className="btn btn-danger" disabled={submitting}>
-                  {submitting ? 'Processing...' : 'Reject payment'}
-                </button>
-              </form>
-            </div>
-
-            <div className="proof-preview-box">
-              {proofLoading && <p className="muted">Loading proof image...</p>}
-              {proofError && (
-                <div className="alert alert-error" role="alert">
-                  {proofError}
-                </div>
-              )}
-              {proofUrl && (
-                <img
-                  src={proofUrl}
-                  alt={`Payment proof for ${selected.court_name}`}
-                  className="proof-preview-img"
-                />
-              )}
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </section>
   );
 }

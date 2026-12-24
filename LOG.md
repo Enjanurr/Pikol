@@ -1,8 +1,8 @@
 # Project Log
 
 ## Current
-- Active slice: Multi-owner venues (verified on `pickle_test`, `0004_multi_owner_venues` applied & verified on dev Supabase, ready to resume `.agents/plans/dashboard.md`; dashboard & UI redesign paused)
-- Next action: Resume `.agents/plans/dashboard.md` (after user review) or `.agents/plans/ui-redesign.md`
+- Active slice: UI design & mobile responsiveness polish on `develop` (verified with lint/typecheck/build; committed on `develop`; backend/schema untouched)
+- Next action: Resume `.agents/plans/dashboard.md` or add smart features on `develop`
 
 ## Completed Slices
 | Date | Slice | Checks run and result | Commit |
@@ -15,6 +15,7 @@
 | 2026-12-21 | Slice 5: Owner operations and admin owner-account management | `npm run lint` (0), `npm run typecheck` (0), `npm test` (70/70: 34 unit + 36 real-PG integration on `pickle_test`, incl. walk-ins/blocks, no-show grace + current-hour slot freeing, idempotent sweep, and owner disable/re-enable session revocation), `npm run build` (0), client secret/storage scan clean, applied migrations untouched | `f2c4712` |
 | 2026-12-21 | Slice 6: Per-owner court & booking scoping and Admin-only venue settings | `npm run lint` (0), `npm run typecheck` (0), `npm test` (72/72: 34 unit + 38 real-PG integration on `pickle_test`), `npm run build` (0), `0003_court_owner_scoping` applied on dev Supabase (`owner@example.com`: 5 courts, `owner2@example.com`: 5 courts, `owner3@example.com`: 0 courts), client secret/storage scan clean, `0001`/`0002` untouched | included in multi-owner commit |
 | 2026-12-21 | Multi-owner venues (1 venue per owner, per-venue settings) | `npm run lint` (0), `npm run typecheck` (0), `npm run build` (0), real-PG `pickle_test` + unit tests (`77/77` across 14 files), client secret/storage scan clean (0 matches), `0001`–`0003` untouched; `0004_multi_owner_venues` applied on dev Supabase (backup: `dev-backup-pre-0004.json`): `pgmigrations` 3→4, `users` 7→7, `refresh_tokens` 10→10, `venues` 0→3, `venue_settings` 1→3, `courts` 10→10 (`owner@example.com`: 5, `owner2@example.com`: 5, `owner3@example.com`: 0), `bookings` 0→0; `bookings_no_overlap` intact, `courts.owner_id` dropped, `courts.venue_id` NOT NULL, all 7 tables RLS enabled with 0 policies | multi-owner commit |
+| 2026-12-24 | UI design & mobile responsiveness polish (`develop`) | `npm run lint` (0), `npm run typecheck` (0), `npm run build` (0; client CSS 32.42 kB / JS 387.25 kB), client secret/storage scan clean (0 matches), backend/migrations untouched | ui-polish commit |
 
 ## Decisions
 | Date | Decision | Reason |

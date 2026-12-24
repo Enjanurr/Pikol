@@ -1,7 +1,7 @@
 # UI and API Spec
 
 ## Views
-All authenticated views share the Pickle Court portal shell: sticky forest-green top bar with a notification-free profile area (initials avatar, name, email), collapsible evergreen left sidebar with icons, highlighted active item, and bottom-pinned `Logout`, page title with subtitle and primary action, and white cards. On mobile (`< 900px`), the sidebar collapses into a slide-over drawer. Only pages backed by existing Express endpoints are shown (no fake data, no dead buttons).
+All views share the Tailwind CSS v4 Pickle Court portal shell: sticky forest-green top bar (`#0b3d2b`) with a notification-free profile chip (initials avatar, name, email), evergreen left sidebar (`#0f4733`) with inline SVG icons, highlighted active item, and bottom-pinned `Sign out` for authenticated users. Below `md:` (`768px`), the sidebar collapses into a slide-over drawer. All interactive controls meet `44×44px` minimum tap targets, listing views switch from mobile cards (`md:hidden`) to horizontally scrollable desktop tables (`hidden md:block`), and secondary forms/review panels use viewport-safe modals (`max-h-[90dvh] overflow-y-auto`). Only pages backed by existing Express endpoints are shown (no fake data, no dead buttons).
 
 - **Visitor** (public — top bar only, no sidebar): `Availability` (`/`), `Sign in` (`/login`), `Register` (`/register`). Date picker; one column per active court across all owners; slot states open / held / booked / blocked; zero booker/owner PII; scrolls horizontally on mobile.
 - **Booker** (`BOOKER` — sidebar: `Book a Court`, `My Bookings`, `Logout`):
