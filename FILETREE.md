@@ -14,7 +14,7 @@ pickle-court/
     reference/        schema.md, ui-api.md, user-flows.md
     plans/            phase-1-auth.md, slice-1.md ... slice-6.md,
                       multi-owner.md, dashboard.md, ui-redesign.md
-    skills/           grill-me, piv-slice
+    skills/           frontend-design, grill-me, piv-slice
   client/             React + Vite + TypeScript (no Supabase keys or DB URL)
     vite.config.ts    dev proxy /api -> Express (same-origin in dev)
     src/

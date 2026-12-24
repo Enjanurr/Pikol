@@ -70,3 +70,4 @@
 | Auth blueprint and cookies/CSRF | .agents/plans/phase-1-auth.md |
 | Phase and slice plans | .agents/plans/phase-N-*.md, .agents/plans/slice-N.md |
 | Scope and business rules | PRD.md |
+| Frontend UI design and visual craft | .agents/skills/frontend-design/SKILL.md |
