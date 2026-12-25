@@ -3,8 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert } from '../../components/Alert';
 import { ApiError } from '../../lib/api-client';
 import { createBooking, formatVenueRange } from '../../lib/booking-api';
-import { BTN_PRIMARY, BTN_SECONDARY, CARD_CLASS } from '../../lib/ui';
-import { fetchAvailability, type AvailabilityCourt } from '../../lib/venue-api';
+import { BTN_PRIMARY, BTN_SECONDARY, CARD_CLASS, SLOT_STATE_LABELS } from '../../lib/ui';
+import { fetchAvailability, type AvailabilityCourt, type SlotState } from '../../lib/venue-api';
 
 export function BookingConfirmPage() {
   const [searchParams] = useSearchParams();
@@ -26,9 +26,18 @@ export function BookingConfirmPage() {
   const [venueName, setVenueName] = useState('');
   const [currency, setCurrency] = useState('PHP');
   const [timezone, setTimezone] = useState('Asia/Manila');
+  const [conflictState, setConflictState] = useState<Exclude<SlotState, 'open'> | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<{ status?: number; message: string } | null>(null);
+
+  const gridReturnUrl = useMemo(() => {
+    const params = new URLSearchParams();
+    if (venueId) params.set('venueId', venueId);
+    if (date) params.set('date', date);
+    const qs = params.toString();
+    return qs ? `/?${qs}` : '/';
+  }, [venueId, date]);
 
   const hours = useMemo(() => {
     const startMs = Date.parse(startAt);
@@ -48,6 +57,7 @@ export function BookingConfirmPage() {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setConflictState(null);
     fetchAvailability(date, venueId || undefined)
       .then((res) => {
         if (cancelled) return;
@@ -58,6 +68,21 @@ export function BookingConfirmPage() {
         setCourt(found);
         if (!found) {
           setError({ message: 'Selected court is no longer active. Pick another court.' });
+          return;
+        }
+        const reqStartMs = Date.parse(startAt);
+        const reqEndMs = Date.parse(endAt);
+        const blockedSlot = found.slots.find((slot) => {
+          const sMs = Date.parse(slot.startAt);
+          const eMs = Date.parse(slot.endAt);
+          return sMs < reqEndMs && eMs > reqStartMs && slot.state !== 'open';
+        });
+        if (blockedSlot && blockedSlot.state !== 'open') {
+          setConflictState(blockedSlot.state);
+          setError({
+            status: 409,
+            message: `This slot is currently ${SLOT_STATE_LABELS[blockedSlot.state]}. Return to the grid to pick another open time.`,
+          });
         }
       })
       .catch((err) => {
@@ -74,7 +99,7 @@ export function BookingConfirmPage() {
     return () => {
       cancelled = true;
     };
-  }, [courtId, date, venueId, paramsValid]);
+  }, [courtId, date, venueId, startAt, endAt, paramsValid]);
 
   const handleConfirm = async () => {
     if (!paramsValid || !court) return;
@@ -137,7 +162,7 @@ export function BookingConfirmPage() {
           {(error.status === 409 || error.status === 422) && (
             <div className="mt-3 flex flex-wrap gap-2">
               {error.status === 409 && (
-                <Link className={BTN_SECONDARY} to="/">
+                <Link className={BTN_SECONDARY} to={gridReturnUrl}>
                   Refresh availability
                 </Link>
               )}
@@ -191,13 +216,13 @@ export function BookingConfirmPage() {
           </dl>
 
           <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
-            <Link className={BTN_SECONDARY} to="/">
+            <Link className={BTN_SECONDARY} to={gridReturnUrl}>
               Back to grid
             </Link>
             <button
               type="button"
               className={BTN_PRIMARY}
-              disabled={submitting}
+              disabled={submitting || conflictState !== null}
               onClick={() => void handleConfirm()}
             >
               {submitting ? 'Confirming...' : 'Confirm reservation'}
@@ -206,7 +231,7 @@ export function BookingConfirmPage() {
         </div>
       ) : (
         <div className="mt-5">
-          <Link className={BTN_SECONDARY} to="/">
+          <Link className={BTN_SECONDARY} to={gridReturnUrl}>
             Back to availability
           </Link>
         </div>

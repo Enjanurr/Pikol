@@ -3,11 +3,11 @@
 ## Views
 All views share the Tailwind CSS v4 Pickle Court portal shell: sticky forest-green top bar (`#0b3d2b`) with a notification-free profile chip (initials avatar, name, email), evergreen left sidebar (`#0f4733`) with inline SVG icons, highlighted active item, and bottom-pinned `Sign out` for authenticated users. Below `md:` (`768px`), the sidebar collapses into a slide-over drawer. All interactive controls meet `44×44px` minimum tap targets, listing views switch from mobile cards (`md:hidden`) to horizontally scrollable desktop tables (`hidden md:block`), and secondary forms/review panels use viewport-safe modals (`max-h-[90dvh] overflow-y-auto`). Only pages backed by existing Express endpoints are shown (no fake data, no dead buttons).
 
-- **Visitor** (public — top bar only, no sidebar): `Availability` (`/`), `Sign in` (`/login`), `Register` (`/register`). Date picker; one column per active court across all owners; slot states open / held / booked / blocked; zero booker/owner PII; scrolls horizontally on mobile.
+- **Visitor** (public — top bar only, no sidebar): `Availability` (`/`), `Sign in` (`/login`), `Register` (`/register`). Date picker; one column per active court across all owners; slot states open (`Open`) / held (`Held`) / booked (displayed as `Reserved`) / blocked (`Blocked`); syncs `?venueId=&date=` (preserving date across venue switches with automatic fallback if out of window); auto-refreshes silently on focus, visibility change, booking/staff mutations (`BroadcastChannel` + in-tab event), and 30s visible polling; zero booker/owner PII; scrolls horizontally on mobile.
 - **Booker** (`BOOKER` — sidebar: `Book a Court`, `My Bookings`, `Logout`):
   - **Book a Court** (`/`): pick consecutive open hours on one court.
   - **Booking confirm** (`/book`): court, venue time, server price.
-  - **Hold/status** (`/bookings/:id`): countdown from server `expires_at`, one-time proof upload, then `"awaiting review"` (status only; no proof file endpoint).
+  - **Hold/status** (`/bookings/:id`): countdown from server `expires_at`, image preview + explicit confirmation step before one-time proof upload (JPEG/PNG/WebP, max 5 MB), then `"awaiting review"` (status only; no proof file endpoint).
   - **My Bookings** (`/my-bookings`): upcoming and past; cancel shown only when `can_cancel` is true.
 - **Owner** (`OWNER` — sidebar: `Dashboard`, `Bookings`, `My Venue`, `Courts`, `Payments`, `Settings`, `Logout`):
   - **Dashboard** (`/owner/dashboard`): 4 real-data cards (`today's bookings`, `pending payment reviews`, `today's court occupancy`, `this month's booking value` labeled `"Booking value"`), `today's schedule`, `payment reviews waiting` (oldest first with link to review), and quick actions (`Add walk-in`, `Block slot`, `Manage courts`) — own venue only for `OWNER`, all venues for `ADMIN`.
@@ -40,7 +40,7 @@ On conflict: show "slot just taken" and refresh the grid.
 | GET | /api/auth/me | BOOKER, OWNER, ADMIN | returns only id, name, email, role; checks active session family and is_active |
 | GET | /api/venues | Public | active venues (id, name, location); zero owner PII |
 | GET | /api/courts?venue_id= | Public | active only (optional venue_id filter); includes venue name/location, zero owner PII |
-| GET | /api/availability?venue_id=&date= | Public | bad or out-of-window date; evaluated in the selected venue's timezone and hours |
+| GET | /api/availability?venue_id=&date= | Public | bad or out-of-window date; evaluated in the selected venue's timezone and hours; sets `Cache-Control: no-store`; API slot state `'booked'` is displayed as `"Reserved"` in the UI |
 | POST | /api/bookings | BOOKER | 409 overlap; 422 rule break; inactive court; evaluated against court's venue settings; repeat idempotency_key (same court/times returns original booking with 200; different details returns 422); OWNER/ADMIN get 403 |
 | GET | /api/bookings/mine | BOOKER | own rows only |
 | GET | /api/bookings/:id | BOOKER (own), OWNER (own venue), ADMIN | 404 for another booker's booking or another owner's venue; includes venue payment instructions |

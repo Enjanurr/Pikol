@@ -92,6 +92,49 @@ async function readError(res: Response, fallback: string): Promise<string> {
   return fallback;
 }
 
+const AVAILABILITY_CHANNEL_NAME = 'pc-availability';
+const AVAILABILITY_EVENT_NAME = 'pc-availability-changed';
+
+let availabilityChannel: BroadcastChannel | null = null;
+
+function getAvailabilityChannel(): BroadcastChannel | null {
+  if (typeof BroadcastChannel === 'undefined') return null;
+  if (!availabilityChannel) {
+    availabilityChannel = new BroadcastChannel(AVAILABILITY_CHANNEL_NAME);
+  }
+  return availabilityChannel;
+}
+
+export function notifyAvailabilityChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(AVAILABILITY_EVENT_NAME));
+  }
+  const ch = getAvailabilityChannel();
+  if (ch) {
+    ch.postMessage({ type: 'AVAILABILITY_CHANGED' });
+  }
+}
+
+export function subscribeAvailabilityChanges(listener: () => void): () => void {
+  const onEvent = () => listener();
+  if (typeof window !== 'undefined') {
+    window.addEventListener(AVAILABILITY_EVENT_NAME, onEvent);
+  }
+  const ch = getAvailabilityChannel();
+  const onMessage = () => listener();
+  if (ch) {
+    ch.addEventListener('message', onMessage);
+  }
+  return () => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(AVAILABILITY_EVENT_NAME, onEvent);
+    }
+    if (ch) {
+      ch.removeEventListener('message', onMessage);
+    }
+  };
+}
+
 export async function createBooking(payload: {
   court_id: string;
   start_at: string;
@@ -105,7 +148,9 @@ export async function createBooking(payload: {
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res, 'Could not create booking.'));
   }
-  return (await res.json()) as CreateBookingResponse;
+  const data = (await res.json()) as CreateBookingResponse;
+  notifyAvailabilityChanged();
+  return data;
 }
 
 export async function fetchMyBookings(): Promise<MyBookingsResponse> {
@@ -142,7 +187,9 @@ export async function uploadBookingProof(
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res, 'Failed to upload payment proof.'));
   }
-  return (await res.json()) as { booking: SafeBookingView; server_now: string };
+  const data = (await res.json()) as { booking: SafeBookingView; server_now: string };
+  notifyAvailabilityChanged();
+  return data;
 }
 
 export async function cancelBooking(bookingId: string): Promise<BookingDetailResponse> {
@@ -153,7 +200,9 @@ export async function cancelBooking(bookingId: string): Promise<BookingDetailRes
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res, 'Failed to cancel booking.'));
   }
-  return (await res.json()) as BookingDetailResponse;
+  const data = (await res.json()) as BookingDetailResponse;
+  notifyAvailabilityChanged();
+  return data;
 }
 
 export async function fetchOwnerBookings(params?: {
@@ -207,7 +256,9 @@ export async function approveOwnerBooking(bookingId: string): Promise<BookingDet
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res, 'Failed to approve booking.'));
   }
-  return (await res.json()) as BookingDetailResponse;
+  const data = (await res.json()) as BookingDetailResponse;
+  notifyAvailabilityChanged();
+  return data;
 }
 
 export async function rejectOwnerBooking(
@@ -221,7 +272,9 @@ export async function rejectOwnerBooking(
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res, 'Failed to reject booking.'));
   }
-  return (await res.json()) as BookingDetailResponse;
+  const data = (await res.json()) as BookingDetailResponse;
+  notifyAvailabilityChanged();
+  return data;
 }
 
 export async function createWalkIn(payload: {
@@ -238,7 +291,9 @@ export async function createWalkIn(payload: {
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res, 'Failed to create walk-in booking.'));
   }
-  return (await res.json()) as BookingDetailResponse;
+  const data = (await res.json()) as BookingDetailResponse;
+  notifyAvailabilityChanged();
+  return data;
 }
 
 export async function createBlock(payload: {
@@ -254,7 +309,9 @@ export async function createBlock(payload: {
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res, 'Failed to create maintenance block.'));
   }
-  return (await res.json()) as BookingDetailResponse;
+  const data = (await res.json()) as BookingDetailResponse;
+  notifyAvailabilityChanged();
+  return data;
 }
 
 export async function markBookingNoShow(bookingId: string): Promise<BookingDetailResponse> {
@@ -265,7 +322,9 @@ export async function markBookingNoShow(bookingId: string): Promise<BookingDetai
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res, 'Failed to mark booking as no-show.'));
   }
-  return (await res.json()) as BookingDetailResponse;
+  const data = (await res.json()) as BookingDetailResponse;
+  notifyAvailabilityChanged();
+  return data;
 }
 
 function getTzOffsetMinutes(timeZone: string, instant: Date): number {
@@ -289,18 +348,22 @@ function getTzOffsetMinutes(timeZone: string, instant: Date): number {
   return Math.round((asUtcMs - instantSecMs) / 60_000);
 }
 
-export function getTodayVenueDate(timeZone: string): string {
+export function getVenueDateForIso(iso: string, timeZone: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(new Date());
+  }).formatToParts(new Date(iso));
   const map: Record<string, string> = {};
   for (const part of parts) {
     if (part.type !== 'literal') map[part.type] = part.value;
   }
   return `${map.year}-${map.month}-${map.day}`;
+}
+
+export function getTodayVenueDate(timeZone: string): string {
+  return getVenueDateForIso(new Date().toISOString(), timeZone);
 }
 
 export function venueDateHourToIso(dateStr: string, hour: number, timeZone: string): string {

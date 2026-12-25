@@ -10,6 +10,8 @@ pickle-court/
   WBS.md
   FILETREE.md
   LOG.md
+  scripts/
+    check-no-ai.mjs   branch guard failing on forbidden feature files, deps, or terms
   .agents/
     reference/        schema.md, ui-api.md, user-flows.md
     plans/            phase-1-auth.md, slice-1.md ... slice-6.md,

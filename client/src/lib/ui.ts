@@ -34,7 +34,7 @@ export const BOOKING_KIND_STYLES: Record<BookingKind, string> = {
 export const SLOT_STATE_LABELS: Record<SlotState, string> = {
   open: 'Open',
   held: 'Held',
-  booked: 'Booked',
+  booked: 'Reserved',
   blocked: 'Blocked',
 };
 

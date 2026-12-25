@@ -106,6 +106,13 @@ export function createSupabaseProofStorage(options: {
       if (res.status === 404) {
         throw new BookingError(404, 'Payment proof file not found.');
       }
+      if (res.status === 400) {
+        const bodyText = (await res.text().catch(() => '')).toLowerCase();
+        if (bodyText.includes('not_found') || bodyText.includes('object not found')) {
+          throw new BookingError(404, 'Payment proof file not found.');
+        }
+        throw new Error(`Private storage read failed with status ${res.status}.`);
+      }
       if (!res.ok || !res.body) {
         throw new Error(`Private storage read failed with status ${res.status}.`);
       }
@@ -126,6 +133,16 @@ export function createUnconfiguredProofStorage(): ProofStorage {
     deleteProof: async () => undefined,
     getProofStream: fail,
   };
+}
+
+export function getMissingProofStorageEnvVars(
+  config: Pick<RuntimeConfig, 'supabaseUrl' | 'supabaseServiceRoleKey' | 'supabaseStorageBucket'>,
+): string[] {
+  const missing: string[] = [];
+  if (!config.supabaseUrl?.trim()) missing.push('SUPABASE_URL');
+  if (!config.supabaseServiceRoleKey?.trim()) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (!config.supabaseStorageBucket?.trim()) missing.push('SUPABASE_STORAGE_BUCKET');
+  return missing;
 }
 
 export function createProofStorageFromConfig(config: RuntimeConfig): ProofStorage {

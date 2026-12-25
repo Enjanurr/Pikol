@@ -1,8 +1,8 @@
 # Project Log
 
 ## Current
-- Active slice: UI design & mobile responsiveness polish on `develop` (verified with lint/typecheck/build; committed on `develop`; backend/schema untouched)
-- Next action: Resume `.agents/plans/dashboard.md` or add smart features on `develop`
+- Active slice: Bug fixes for payment proof upload UX/diagnostics and availability grid freshness on `fix/proof-upload-and-availability` (branched from `develop`; uncommitted for review)
+- Next action: Review, approve commit on `fix/proof-upload-and-availability`, and use a separate `develop` DB containing only migrations `0001`–`0004`
 
 ## Completed Slices
 | Date | Slice | Checks run and result | Commit |
@@ -32,6 +32,8 @@
 ## Bugs and Fixes
 | Date | Symptom | Root cause | Fix | Test added |
 |---|---|---|---|---|
+| 2026-12-25 | Payment proof upload returned `"Payment proof storage is not configured on the server."` with no startup guidance, no missing-object `404` mapping on Supabase HTTP `400`, and no preview/confirm step before one-time upload | `server.ts` did not report missing `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`/`SUPABASE_STORAGE_BUCKET` names on boot; `storage.ts` only checked HTTP `404` while Supabase Storage returns HTTP `400` (`not_found` / `"Object not found"`); `BookingDetailPage.tsx` lacked client-side MIME/size checks, preview, and explicit confirmation before the one-time upload | Added `getMissingProofStorageEnvVars` and startup log/warn (names only, no secrets); mapped Supabase HTTP `400` `not_found`/`object not found` to `BookingError(404)`; added client-side JPEG/PNG/WebP + 5 MB validation, object-URL image preview, and inline `Review & confirm upload` → `Confirm upload` step in `BookingDetailPage.tsx`; documented exact Supabase private bucket setup steps in `README.md` | `slice3.test.ts` (missing env var check, `400 not_found`→`404`); `slice4.integration.test.ts` (wrong MIME `422`, fake `.jpg` `422`, oversize `413`, second upload `409`, expired hold `410`, cross-owner `404`, booker `403`, guest `401`) |
+| 2026-12-25 | Availability grid showed stale `Open` slots after approvals/bookings, labelled booked slots `"Booked"` instead of `"Reserved"`, and reset the selected date when switching venues | Backend query & `bookings_no_overlap` constraint were correct; actual causes were: (1) `GET /api/availability` lacked `Cache-Control: no-store` and `fetchAvailability` lacked `cache: 'no-store'`; (2) `AvailabilityPage` never refetched on focus, visibility change, post-action events, or light polling; (3) switching venues cleared `selectedDate` to today and `/` did not sync `?venueId=&date=`; (4) `SLOT_STATE_LABELS.booked` used `'Booked'` instead of `'Reserved'`; (5) `BookingConfirmPage` did not pre-check taken slots before submit | Set `Cache-Control: no-store` on `GET /api/availability` and `cache: 'no-store'` in `fetchAvailability`; added `notifyAvailabilityChanged`/`subscribeAvailabilityChanges` (`BroadcastChannel` + window event) called after booking/payment/walk-in/block/cancel/no-show mutations and silent refresh in `AvailabilityPage` on focus, visibilitychange, mutation events, and 30s visible polling (with request sequence guard and stale-selection clearing); preserved `selectedDate` across venue switches with `422` fallback and synced `?venueId=&date=` on `/`, `BookingConfirmPage`, and `BookingDetailPage`; updated `SLOT_STATE_LABELS.booked` to `'Reserved'` (API enum remains `'booked'`); added pre-submit non-open slot conflict warning on `BookingConfirmPage` | `slice2.integration.test.ts` (`Cache-Control: no-store`, normal `PENDING`→approved `'held'`→`'booked'` at `06:00` edge hour crossing UTC midnight, walk-in `'booked'`, `21:00` edge-hour block `'blocked'`, overlap `409`, cancel freeing slot) |
 
 ## Open Questions
 - External scheduler trigger for /api/jobs/sweep (for Slice 3/5)

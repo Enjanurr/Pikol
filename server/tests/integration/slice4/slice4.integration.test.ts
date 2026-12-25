@@ -631,4 +631,115 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
       .send({})
       .expect(409);
   });
+
+  it('rejects wrong file types, fake extensions, oversize files, second uploads, expired holds, and cross-owner proof reads', async () => {
+    const admin = await loginAs(SEED_ENV.ADMIN_EMAIL, SEED_ENV.ADMIN_PASSWORD);
+    const owner1 = await loginAs(SEED_ENV.OWNER_EMAIL, SEED_ENV.OWNER_PASSWORD);
+    const booker = await createBookerWithCookie('upload-reg');
+    const courtId = await firstCourtId();
+    const bookingId = await createPendingBooking(booker.cookie, courtId, 11);
+
+    // Create a second independent OWNER + venue via real admin route.
+    await request(app)
+      .post('/api/admin/owners')
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', admin.cookie)
+      .send({
+        name: 'Other Owner',
+        email: 'other-owner-slice4@example.com',
+        password: 'other-owner-password-1',
+        venue_name: 'Other Venue',
+      })
+      .expect(201);
+    const owner2 = await loginAs('other-owner-slice4@example.com', 'other-owner-password-1');
+
+    // Wrong file type (text/plain) -> 422
+    await request(app)
+      .post(`/api/bookings/${bookingId}/proof`)
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', booker.cookie)
+      .attach('proof', Buffer.from('plain text receipt'), {
+        filename: 'receipt.txt',
+        contentType: 'text/plain',
+      })
+      .expect(422);
+
+    // Fake extension (.jpg with non-image bytes) -> 422
+    await request(app)
+      .post(`/api/bookings/${bookingId}/proof`)
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', booker.cookie)
+      .attach('proof', Buffer.from('not a real jpeg image payload at all'), {
+        filename: 'evil.jpg',
+        contentType: 'image/jpeg',
+      })
+      .expect(422);
+
+    // Oversize file (5 MB + 1 byte) -> 413
+    const oversize = Buffer.alloc(5 * 1024 * 1024 + 1, 0x2a);
+    await request(app)
+      .post(`/api/bookings/${bookingId}/proof`)
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', booker.cookie)
+      .attach('proof', oversize, {
+        filename: 'huge.png',
+        contentType: 'image/png',
+      })
+      .expect(413);
+
+    // Valid first upload succeeds (200), second upload rejected (409).
+    await uploadProof(booker.cookie, bookingId, 'FIRST-UPLOAD');
+    await request(app)
+      .post(`/api/bookings/${bookingId}/proof`)
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', booker.cookie)
+      .attach('proof', VALID_PNG, { filename: 'second.png', contentType: 'image/png' })
+      .expect(409);
+
+    // Role & cross-owner isolation on proof + review routes.
+    await request(app).get(`/api/owner/bookings/${bookingId}/proof`).expect(401);
+    await request(app)
+      .get(`/api/owner/bookings/${bookingId}/proof`)
+      .set('Cookie', booker.cookie)
+      .expect(403);
+    await request(app)
+      .get(`/api/owner/bookings/${bookingId}/proof`)
+      .set('Cookie', owner2.cookie)
+      .expect(404);
+    await request(app)
+      .post(`/api/owner/bookings/${bookingId}/approve`)
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', owner2.cookie)
+      .send({})
+      .expect(404);
+    await request(app)
+      .post(`/api/owner/bookings/${bookingId}/reject`)
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', owner2.cookie)
+      .send({ reason: 'not mine' })
+      .expect(404);
+
+    // Owning owner and admin can read proof (200).
+    await request(app)
+      .get(`/api/owner/bookings/${bookingId}/proof`)
+      .set('Cookie', owner1.cookie)
+      .expect(200);
+    await request(app)
+      .get(`/api/owner/bookings/${bookingId}/proof`)
+      .set('Cookie', admin.cookie)
+      .expect(200);
+
+    // Expired hold upload -> 410 (using real DB timestamp).
+    const expiredBookingId = await createPendingBooking(booker.cookie, courtId, 13);
+    await pool.query(
+      `UPDATE public.bookings SET expires_at = now() - interval '1 minute' WHERE id = $1`,
+      [expiredBookingId],
+    );
+    await request(app)
+      .post(`/api/bookings/${expiredBookingId}/proof`)
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', booker.cookie)
+      .attach('proof', VALID_PNG, { filename: 'late.png', contentType: 'image/png' })
+      .expect(410);
+  });
 });

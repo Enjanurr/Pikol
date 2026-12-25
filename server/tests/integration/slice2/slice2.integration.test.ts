@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { seedInitialAccounts, seedVenueAndCourts } from '../../../db/seed/index.
 import { createApp } from '../../../src/app.js';
 import { createPool } from '../../../src/lib/db.js';
 import type { RuntimeConfig } from '../../../src/lib/env.js';
+import type { ProofStorage } from '../../../src/lib/storage.js';
 import { addDaysToDateString, getVenueLocalParts, venueDateHourToUtc } from '../../../src/lib/time.js';
 import { ACCESS_COOKIE_NAME } from '../../../src/modules/auth/cookies.js';
 import { createOnlineBooking } from '../../../src/modules/bookings/service.js';
@@ -484,5 +485,132 @@ describe('Slice 2 Courts CRUD, Venue Settings & Availability (real PostgreSQL)',
     // Bad & out-of-window dates -> 422
     await request(app).get('/api/availability?date=not-a-date').expect(422);
     await request(app).get('/api/availability?date=2099-01-01').expect(422);
+  });
+
+  it('sets Cache-Control: no-store and reflects normal approval, walk-in, block, edge hours, conflicts, and releasing statuses', async () => {
+    const stored = new Map<string, { contentType: string; data: Buffer }>();
+    const memStorage: ProofStorage = {
+      async uploadProof({ key, contentType, data }) {
+        stored.set(key, { contentType, data });
+      },
+      async deleteProof(key) {
+        stored.delete(key);
+      },
+      async getProofStream(key) {
+        const item = stored.get(key);
+        if (!item) throw new Error('not found');
+        return {
+          contentType: item.contentType,
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(item.data);
+              controller.close();
+            },
+          }),
+        };
+      },
+    };
+    const appWithStorage = createApp({
+      pool,
+      config,
+      proofStorage: memStorage,
+      disableRateLimit: true,
+    });
+
+    const owner = await loginAs(SEED_ENV.OWNER_EMAIL, SEED_ENV.OWNER_PASSWORD);
+    const booker = await registerBooker('avail-reg-booker@example.com');
+    const venueRes = await pool.query<{ id: string }>('SELECT id FROM public.venues LIMIT 1');
+    const venueId = venueRes.rows[0].id;
+    const courtRes = await pool.query<{ id: string }>(
+      `SELECT id FROM public.courts WHERE venue_id = $1 AND is_active = TRUE ORDER BY sort_order ASC LIMIT 1`,
+      [venueId],
+    );
+    const courtId = courtRes.rows[0].id;
+
+    const slotStateAt = async (date: string, hour: number) => {
+      const res = await request(appWithStorage)
+        .get(`/api/availability?date=${date}&venue_id=${venueId}`)
+        .expect(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      const court = res.body.courts.find((c: { id: string }) => c.id === courtId);
+      const idx = res.body.slots.findIndex((s: { hour: number }) => s.hour === hour);
+      return court.slots[idx].state as string;
+    };
+
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+
+    // Normal booker booking at opening edge hour (06:00-07:00 Asia/Manila, crosses UTC midnight).
+    const c1Start = venueDateHourToUtc(tomorrowDate, 6, 'Asia/Manila').toISOString();
+    const c1End = venueDateHourToUtc(tomorrowDate, 7, 'Asia/Manila').toISOString();
+    const c1Create = await request(appWithStorage)
+      .post('/api/bookings')
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', booker.cookie)
+      .send({ court_id: courtId, start_at: c1Start, end_at: c1End, idempotency_key: randomUUID() })
+      .expect(201);
+    expect(await slotStateAt(tomorrowDate, 6)).toBe('held');
+
+    await request(appWithStorage)
+      .post(`/api/bookings/${c1Create.body.booking.id}/proof`)
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', booker.cookie)
+      .attach('proof', png, { filename: 'proof.png', contentType: 'image/png' })
+      .field('payment_reference', 'REG-C1')
+      .expect(200);
+    await request(appWithStorage)
+      .post(`/api/owner/bookings/${c1Create.body.booking.id}/approve`)
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', owner.cookie)
+      .send({})
+      .expect(200);
+    expect(await slotStateAt(tomorrowDate, 6)).toBe('booked');
+
+    // Overlap guard on reserved slot.
+    await request(appWithStorage)
+      .post('/api/bookings')
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', booker.cookie)
+      .send({ court_id: courtId, start_at: c1Start, end_at: c1End, idempotency_key: randomUUID() })
+      .expect(409);
+
+    // Owner walk-in (10:00-11:00) -> booked, overlap -> 409.
+    const c2Start = venueDateHourToUtc(tomorrowDate, 10, 'Asia/Manila').toISOString();
+    const c2End = venueDateHourToUtc(tomorrowDate, 11, 'Asia/Manila').toISOString();
+    const c2Create = await request(appWithStorage)
+      .post('/api/owner/walk-ins')
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', owner.cookie)
+      .send({ court_id: courtId, start_at: c2Start, end_at: c2End, guest_name: 'Walk-in Guest' })
+      .expect(201);
+    expect(await slotStateAt(tomorrowDate, 10)).toBe('booked');
+    await request(appWithStorage)
+      .post('/api/bookings')
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', booker.cookie)
+      .send({ court_id: courtId, start_at: c2Start, end_at: c2End, idempotency_key: randomUUID() })
+      .expect(409);
+
+    // Owner block at closing edge hour (21:00-22:00) -> blocked.
+    const c3Start = venueDateHourToUtc(tomorrowDate, 21, 'Asia/Manila').toISOString();
+    const c3End = venueDateHourToUtc(tomorrowDate, 22, 'Asia/Manila').toISOString();
+    await request(appWithStorage)
+      .post('/api/owner/blocks')
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', owner.cookie)
+      .send({ court_id: courtId, start_at: c3Start, end_at: c3End, note: 'Court lighting check' })
+      .expect(201);
+    expect(await slotStateAt(tomorrowDate, 21)).toBe('blocked');
+
+    // Cancel frees the slot back to open.
+    await request(appWithStorage)
+      .post(`/api/bookings/${c2Create.body.booking.id}/cancel`)
+      .set('Origin', APP_ORIGIN)
+      .set('Cookie', owner.cookie)
+      .send({})
+      .expect(200);
+    expect(await slotStateAt(tomorrowDate, 10)).toBe('open');
   });
 });

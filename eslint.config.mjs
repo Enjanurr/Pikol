@@ -46,6 +46,12 @@ export default tseslint.config(
     },
   },
   {
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
+  {
     files: ['server/src/modules/auth/types.ts'],
     rules: {
       '@typescript-eslint/no-namespace': 'off',

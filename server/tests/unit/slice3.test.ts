@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { detectImageType } from '../../src/lib/storage.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createSupabaseProofStorage,
+  detectImageType,
+  getMissingProofStorageEnvVars,
+} from '../../src/lib/storage.js';
+import { BookingError } from '../../src/modules/bookings/types.js';
 import { createBookingSchema, proofUploadFieldsSchema } from '../../src/modules/bookings/validation.js';
 import { verifySweepSecret } from '../../src/modules/jobs/sweep.js';
 
@@ -82,5 +87,52 @@ describe('verifySweepSecret', () => {
     expect(verifySweepSecret('super-secret-value', 'short')).toBe(false);
     expect(verifySweepSecret('super-secret-value', undefined)).toBe(false);
     expect(verifySweepSecret(undefined, 'super-secret-value')).toBe(false);
+  });
+});
+
+describe('proof storage config check and missing-object mapping', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('reports only missing env var names without leaking values', () => {
+    expect(
+      getMissingProofStorageEnvVars({
+        supabaseUrl: undefined,
+        supabaseServiceRoleKey: '',
+        supabaseStorageBucket: 'payment-proofs',
+      }),
+    ).toEqual(['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY']);
+
+    expect(
+      getMissingProofStorageEnvVars({
+        supabaseUrl: 'https://example.supabase.co',
+        supabaseServiceRoleKey: 'secret-value-not-returned',
+        supabaseStorageBucket: 'payment-proofs',
+      }),
+    ).toEqual([]);
+  });
+
+  it('maps Supabase Storage HTTP 400 not_found to BookingError(404)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ statusCode: '404', error: 'not_found', message: 'Object not found' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+
+    const storage = createSupabaseProofStorage({
+      supabaseUrl: 'https://example.supabase.co',
+      serviceRoleKey: 'test-key',
+      bucket: 'payment-proofs',
+    });
+
+    const err = await storage.getProofStream('proofs/missing.png').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BookingError);
+    expect((err as BookingError).statusCode).toBe(404);
+    expect((err as BookingError).message).toBe('Payment proof file not found.');
   });
 });

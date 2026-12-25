@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert } from '../../components/Alert';
 import { CheckIcon, RefreshIcon } from '../../components/Icons';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
+import { subscribeAvailabilityChanges } from '../../lib/booking-api';
 import {
   BTN_PRIMARY,
   BTN_SECONDARY,
@@ -29,57 +30,173 @@ interface SelectedRange {
 export function AvailabilityPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isStaff = user?.role === 'OWNER' || user?.role === 'ADMIN';
 
+  const initialUrlVenueId = searchParams.get('venueId') ?? '';
+  const initialUrlDate = searchParams.get('date') ?? '';
+
   const [venues, setVenues] = useState<PublicVenue[]>([]);
-  const [selectedVenueId, setSelectedVenueId] = useState<string>('');
-  const [selectedDate, setSelectedDate] = useState<string>('');
+  const [selectedVenueId, setSelectedVenueId] = useState<string>(initialUrlVenueId);
+  const [selectedDate, setSelectedDate] = useState<string>(initialUrlDate);
   const [data, setData] = useState<AvailabilityResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const [selection, setSelection] = useState<SelectedRange | null>(null);
 
-  const load = useCallback(async (date?: string, venueId?: string) => {
-    setLoading(true);
-    setError(null);
-    setSelectionError(null);
-    setSelection(null);
-    try {
-      const response = await fetchAvailability(date, venueId || undefined);
-      setData(response);
-      if (!date) {
-        setSelectedDate(response.date);
-      }
-      if (!venueId && response.venue?.id) {
-        setSelectedVenueId(response.venue.id);
-      }
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError('Unable to load court availability. Refresh to try again.');
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const requestSeqRef = useRef(0);
+  const selectedVenueIdRef = useRef(selectedVenueId);
+  const selectedDateRef = useRef(selectedDate);
+  const initializedRef = useRef(false);
 
   useEffect(() => {
+    selectedVenueIdRef.current = selectedVenueId;
+  }, [selectedVenueId]);
+
+  useEffect(() => {
+    selectedDateRef.current = selectedDate;
+  }, [selectedDate]);
+
+  const load = useCallback(
+    async (
+      date?: string,
+      venueId?: string,
+      options?: { silent?: boolean; fallbackOnDateError?: boolean },
+    ) => {
+      const seq = requestSeqRef.current + 1;
+      requestSeqRef.current = seq;
+      const silent = options?.silent ?? false;
+
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+        setSelectionError(null);
+        setSelection(null);
+      }
+
+      try {
+        let response: AvailabilityResponse;
+        try {
+          response = await fetchAvailability(date, venueId || undefined);
+        } catch (err) {
+          if (
+            options?.fallbackOnDateError &&
+            date &&
+            err instanceof ApiError &&
+            err.status === 422
+          ) {
+            response = await fetchAvailability(undefined, venueId || undefined);
+          } else {
+            throw err;
+          }
+        }
+
+        if (seq !== requestSeqRef.current) return;
+
+        setData(response);
+        setSelectedDate(response.date);
+        setSelectedVenueId(response.venue.id);
+        setSearchParams(
+          { venueId: response.venue.id, date: response.date },
+          { replace: true },
+        );
+
+        if (silent) {
+          setSelection((prev) => {
+            if (!prev) return prev;
+            const court = response.courts.find((c) => c.id === prev.courtId);
+            const stillOpen =
+              Boolean(court) &&
+              prev.slotIndices.every((idx) => court!.slots[idx]?.state === 'open');
+            if (!stillOpen) {
+              setSelectionError(
+                'One of your selected slots is no longer open. Pick another open time.',
+              );
+              return null;
+            }
+            return prev;
+          });
+        }
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        if (!silent) {
+          if (err instanceof ApiError) {
+            setError(err.message);
+          } else {
+            setError('Unable to load court availability. Refresh to try again.');
+          }
+        }
+      } finally {
+        if (!silent && seq === requestSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [setSearchParams],
+  );
+
+  useEffect(() => {
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+    const requestedVenueId = selectedVenueIdRef.current;
+    const requestedDate = selectedDateRef.current;
+
     void fetchPublicVenues()
       .then((list) => {
         setVenues(list);
-        const firstId = list[0]?.id ?? '';
+        const matchingUrlVenue = requestedVenueId
+          ? list.find((v) => v.id === requestedVenueId)
+          : undefined;
+        const firstId = matchingUrlVenue?.id ?? list[0]?.id ?? '';
         setSelectedVenueId(firstId);
-        return load(undefined, firstId || undefined);
+        return load(requestedDate || undefined, firstId || undefined, {
+          fallbackOnDateError: true,
+        });
       })
-      .catch(() => load());
+      .catch(() =>
+        load(requestedDate || undefined, requestedVenueId || undefined, {
+          fallbackOnDateError: true,
+        }),
+      );
+  }, [load]);
+
+  useEffect(() => {
+    const refreshSilently = () => {
+      if (!initializedRef.current) return;
+      void load(
+        selectedDateRef.current || undefined,
+        selectedVenueIdRef.current || undefined,
+        { silent: true, fallbackOnDateError: true },
+      );
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshSilently();
+      }
+    };
+
+    window.addEventListener('focus', refreshSilently);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const unsubscribe = subscribeAvailabilityChanges(refreshSilently);
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshSilently();
+      }
+    }, 30_000);
+
+    return () => {
+      window.removeEventListener('focus', refreshSilently);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      unsubscribe();
+      window.clearInterval(pollTimer);
+    };
   }, [load]);
 
   const handleVenueChange = (nextVenueId: string) => {
     setSelectedVenueId(nextVenueId);
-    setSelectedDate('');
-    void load(undefined, nextVenueId);
+    void load(selectedDate || undefined, nextVenueId, { fallbackOnDateError: true });
   };
 
   const handleDateChange = (nextDate: string) => {

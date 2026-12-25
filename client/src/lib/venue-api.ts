@@ -144,7 +144,10 @@ export async function fetchAvailability(
   if (date) search.set('date', date);
   if (venueId) search.set('venue_id', venueId);
   const query = search.toString();
-  const res = await apiFetch(`/api/availability${query ? `?${query}` : ''}`, { method: 'GET' });
+  const res = await apiFetch(`/api/availability${query ? `?${query}` : ''}`, {
+    method: 'GET',
+    cache: 'no-store',
+  });
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res, 'Failed to load availability.'));
   }

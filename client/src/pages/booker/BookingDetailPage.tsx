@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Alert } from '../../components/Alert';
 import { ClockIcon } from '../../components/Icons';
@@ -9,6 +9,7 @@ import {
   cancelBooking,
   fetchBookingById,
   formatVenueRange,
+  getVenueDateForIso,
   uploadBookingProof,
   type BookingDetailResponse,
 } from '../../lib/booking-api';
@@ -20,6 +21,15 @@ import {
   CONTROL_CLASS,
   LABEL_CLASS,
 } from '../../lib/ui';
+
+const ALLOWED_PROOF_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_PROOF_BYTES = 5 * 1024 * 1024;
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 function formatCountdown(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -43,6 +53,8 @@ export function BookingDetailPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [confirmUpload, setConfirmUpload] = useState(false);
   const [reference, setReference] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -79,8 +91,59 @@ export function BookingDetailPage() {
     return () => window.clearInterval(timer);
   }, [detail]);
 
-  const handleUpload = async (event: FormEvent<HTMLFormElement>) => {
+  useEffect(() => {
+    if (!file) {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [file]);
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = event.target.files?.[0] ?? null;
+    setUploadError(null);
+    setUploadNotice(null);
+    setConfirmUpload(false);
+    if (!picked) {
+      setFile(null);
+      return;
+    }
+    if (!ALLOWED_PROOF_TYPES.has(picked.type)) {
+      event.target.value = '';
+      setFile(null);
+      setUploadError('Invalid file type. Choose a JPEG, PNG, or WebP image.');
+      return;
+    }
+    if (picked.size === 0) {
+      event.target.value = '';
+      setFile(null);
+      setUploadError('Selected image file is empty.');
+      return;
+    }
+    if (picked.size > MAX_PROOF_BYTES) {
+      event.target.value = '';
+      setFile(null);
+      setUploadError('Payment proof image must be 5 MB or smaller.');
+      return;
+    }
+    setFile(picked);
+  };
+
+  const handleUploadSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!detail || !file) {
+      setUploadError('Choose a JPEG, PNG, or WebP payment proof image before uploading.');
+      return;
+    }
+    setUploadError(null);
+    setConfirmUpload(true);
+  };
+
+  const handleConfirmUpload = async () => {
     if (!detail || !file) {
       setUploadError('Choose a JPEG, PNG, or WebP payment proof image before uploading.');
       return;
@@ -94,8 +157,10 @@ export function BookingDetailPage() {
       setDetail({ ...detail, booking: res.booking, server_now: res.server_now });
       setServerOffsetMs(Date.parse(res.server_now) - Date.now());
       setFile(null);
+      setConfirmUpload(false);
       setUploadNotice('Payment proof uploaded. Your booking is now awaiting staff review.');
     } catch (err) {
+      setConfirmUpload(false);
       if (err instanceof ApiError) {
         setUploadError(err.message);
         if (err.status === 409 || err.status === 410) {
@@ -261,7 +326,7 @@ export function BookingDetailPage() {
           !booking.proof_submitted &&
           !holdExpired && (
             <form
-              onSubmit={handleUpload}
+              onSubmit={handleUploadSubmit}
               className="space-y-4 rounded-xl border border-border bg-surface-subtle p-4 sm:p-5"
             >
               <div className="flex flex-col gap-1.5">
@@ -273,12 +338,26 @@ export function BookingDetailPage() {
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   className={`${CONTROL_CLASS} max-w-full file:mr-3 file:rounded-md file:border-0 file:bg-brand-soft file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-brand hover:file:bg-[#d3efe1]`}
-                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                  disabled={uploading}
+                  onChange={handleFileChange}
+                  disabled={uploading || confirmUpload}
                   required
                 />
                 <small className="text-xs text-ink-muted">JPEG, PNG, or WebP up to 5 MB.</small>
               </div>
+
+              {file && previewUrl && (
+                <div className="space-y-2 rounded-lg border border-border bg-white p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                    <span className="truncate font-medium text-ink">{file.name}</span>
+                    <span className="tabular-nums">{formatFileSize(file.size)}</span>
+                  </div>
+                  <img
+                    src={previewUrl}
+                    alt="Selected payment proof preview"
+                    className="max-h-64 w-full rounded-md border border-border bg-surface-subtle object-contain"
+                  />
+                </div>
+              )}
 
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="proof-ref" className={LABEL_CLASS}>
@@ -291,14 +370,45 @@ export function BookingDetailPage() {
                   className={CONTROL_CLASS}
                   value={reference}
                   onChange={(e) => setReference(e.target.value)}
-                  disabled={uploading}
+                  disabled={uploading || confirmUpload}
                   placeholder="e.g. GCash Ref #123456"
                 />
               </div>
 
-              <button type="submit" className={`${BTN_PRIMARY} w-full sm:w-auto`} disabled={uploading}>
-                {uploading ? 'Uploading...' : 'Upload payment proof'}
-              </button>
+              {confirmUpload && file ? (
+                <div className="space-y-3 rounded-lg border border-[#f2d58b] bg-[#fff9e8] p-3.5">
+                  <p className="m-0 text-sm font-medium text-[#5c3900]">
+                    Payment proof can only be uploaded once and cannot be replaced after
+                    submission. Confirm upload of <strong>{file.name}</strong>?
+                  </p>
+                  <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                    <button
+                      type="button"
+                      className={BTN_SECONDARY}
+                      disabled={uploading}
+                      onClick={() => setConfirmUpload(false)}
+                    >
+                      Change file
+                    </button>
+                    <button
+                      type="button"
+                      className={BTN_PRIMARY}
+                      disabled={uploading}
+                      onClick={() => void handleConfirmUpload()}
+                    >
+                      {uploading ? 'Uploading...' : 'Confirm upload'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="submit"
+                  className={`${BTN_PRIMARY} w-full sm:w-auto`}
+                  disabled={uploading || !file}
+                >
+                  Review &amp; confirm upload
+                </button>
+              )}
 
               <p className="m-0 text-xs leading-relaxed text-ink-muted">
                 Proof can be uploaded once. For privacy, uploaded receipts are visible to venue
@@ -355,7 +465,10 @@ export function BookingDetailPage() {
               My bookings
             </Link>
           )}
-          <Link className={BTN_SECONDARY} to="/">
+          <Link
+            className={BTN_SECONDARY}
+            to={`/?venueId=${encodeURIComponent(booking.venue_id)}&date=${encodeURIComponent(getVenueDateForIso(booking.start_at, timezone))}`}
+          >
             Browse availability
           </Link>
         </div>

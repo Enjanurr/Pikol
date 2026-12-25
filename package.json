@@ -14,7 +14,8 @@
     "typecheck": "npm --workspace server run typecheck && npm --workspace client run typecheck",
     "test": "npm --workspace server run test",
     "migrate": "npm --workspace server run migrate",
-    "seed": "npm --workspace server run seed"
+    "seed": "npm --workspace server run seed",
+    "check:no-ai": "node scripts/check-no-ai.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",

@@ -55,6 +55,7 @@ export function createPublicRouter(deps: PublicRouterDeps): Router {
       }
 
       const availability = await getAvailabilityForDate(deps.pool, rawDate, venueId);
+      res.setHeader('Cache-Control', 'no-store');
       res.json(availability);
     } catch (err) {
       if (err instanceof BookingError) {

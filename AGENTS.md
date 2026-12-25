@@ -16,6 +16,7 @@
 - Migrate: npm run migrate
 - Seed: npm run seed
 - Lint / typecheck: npm run lint && npm run typecheck
+- No-AI branch check: npm run check:no-ai
 - Test: npm test
 - Build: npm run build
 

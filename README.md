@@ -47,6 +47,26 @@ Multi-owner pickleball court booking platform built with:
    - Frontend (Vite): `http://localhost:5173` (proxies `/api` → Express same-origin)
    - Backend (Express): `http://localhost:3001`
 
+## Payment Proof Storage (Supabase)
+
+Payment proofs are stored in a **private** Supabase Storage bucket and accessed exclusively through Express (`server/`). Never put Supabase keys or bucket credentials in `client/` or in any `VITE_` variable.
+
+1. Open your Supabase project → **Storage** → **New bucket**:
+   - Name: `payment-proofs`
+   - **Public bucket:** OFF (`public: false`)
+   - **File size limit:** `5 MB` (`5242880` bytes)
+   - **Allowed MIME types:** `image/jpeg, image/png, image/webp`
+2. Open **Project Settings** → **API Keys** and copy:
+   - Your project URL (`https://<PROJECT_REF>.supabase.co`)
+   - The server-side **`service_role`** key (legacy JWT) or **`sb_secret_...`** secret key
+3. Add these three variables to `server/.env`:
+   ```env
+   SUPABASE_URL=https://<PROJECT_REF>.supabase.co
+   SUPABASE_SERVICE_ROLE_KEY=your_server_only_key_here
+   SUPABASE_STORAGE_BUCKET=payment-proofs
+   ```
+4. Restart `npm run dev`. On boot, Express logs either `[startup] Payment proof storage configured (bucket=payment-proofs).` or a warning naming any missing setting (never values).
+
 ## Core Commands
 
 | Command | Purpose |
@@ -56,6 +76,7 @@ Multi-owner pickleball court booking platform built with:
 | `npm run dev:server` | Start Express backend only |
 | `npm run migrate` | Apply pending SQL migrations in `server/db/migrations/` |
 | `npm run seed` | Run insert-only demo seed (`server/db/seed/index.ts`) |
+| `npm run check:no-ai` | Verify no experimental feature files, deps, or terms exist on core branches |
 | `npm run lint` | Run ESLint across workspaces |
 | `npm run typecheck` | Run TypeScript checks in `server/` and `client/` |
 | `npm test` | Run unit tests + real-PostgreSQL integration tests on `TEST_DATABASE_URL` |

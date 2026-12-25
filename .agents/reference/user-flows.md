@@ -1,14 +1,14 @@
 # User Flows
 
 ## Visitor
-1. Open grid, choose a venue (if multiple exist) and date, see open / held / booked / blocked slots evaluated in that venue's timezone.
+1. Open grid, choose a venue (if multiple exist) and date, see `Open` / `Held` / `Reserved` (API `'booked'`) / `Blocked` slots evaluated in that venue's timezone. Switching venues preserves the selected date (falling back if outside the new venue's window), and URL `?venueId=&date=` stays in sync. The grid silently refreshes on focus, visibility change, booking/approval/walk-in/block/cancel/no-show mutations, and 30s visible polling; if a selected slot is no longer open, it is cleared with a notice.
 2. Select a slot, get sent to login or register (creates BOOKER), return to the same selection.
 
 ## Booker: book
 1. Pick consecutive slots on one court.
 2. Review time and server-calculated price, then confirm.
 3. Proof off: CONFIRMED. Proof on: PENDING with 15-min countdown.
-4. Follow the venue's `payment_instructions`, upload proof (allowed once; second upload returns 409), see "awaiting review" (bookers see booking status only, never proof files).
+4. Follow the venue's `payment_instructions`, pick a JPEG/PNG/WebP proof image (max 5 MB), review the preview, and confirm upload (allowed once; second upload returns 409), see "awaiting review" (bookers see booking status only, never proof files).
 5. Owner or Admin approves: CONFIRMED.
 
 Failures:
