@@ -12,6 +12,7 @@ import { insertBookingAuditLogs } from '../bookings/audit.js';
 import { getEffectiveBookingStatus } from '../bookings/rules.js';
 import { getBookingById, type SafeBookingView } from '../bookings/service.js';
 import { BookingError, type BookingStatus } from '../bookings/types.js';
+import type { OwnerPaymentsQuery, OwnerPaymentTab } from '../bookings/validation.js';
 
 const ALLOWED_PROOF_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -360,5 +361,275 @@ export async function getPaymentProofStream(
   return {
     contentType: resolveSafeProofContentType(stream.contentType, row.proof_file_key),
     body: stream.body,
+  };
+}
+
+export interface OwnerPaymentItemView {
+  id: string;
+  booking_group_id: string | null;
+  venue_id: string;
+  venue_name: string;
+  court_id: string;
+  court_name: string;
+  court_type: string;
+  booker_name: string | null;
+  status: BookingStatus;
+  start_at: string;
+  end_at: string;
+  total_price: number;
+  expires_at: string | null;
+  proof_submitted_at: string;
+  payment_reference: string | null;
+  rejection_reason: string | null;
+  timezone: string;
+  currency: string;
+}
+
+export interface OwnerPaymentTabCounts {
+  needs_review: number;
+  approved: number;
+  rejected: number;
+  expired: number;
+}
+
+export interface OwnerPaymentsListResponse {
+  tab: OwnerPaymentTab;
+  counts: OwnerPaymentTabCounts;
+  bookings: OwnerPaymentItemView[];
+  total: number;
+  page: number;
+  limit: number;
+  timezone: string;
+  currency: string;
+  server_now: string;
+}
+
+function tabConditionSql(tab: OwnerPaymentTab, dbNowParam: string): string {
+  switch (tab) {
+    case 'needs_review':
+      return `b.status = 'PENDING' AND b.expires_at > ${dbNowParam}`;
+    case 'approved':
+      return `b.status IN ('CONFIRMED', 'COMPLETED', 'NO_SHOW')`;
+    case 'rejected':
+      // Explicit rule: only rejected payments have rejection_reason set; normal cancels stay NULL.
+      return `b.status = 'CANCELLED' AND b.rejection_reason IS NOT NULL`;
+    case 'expired':
+      return `(b.status = 'EXPIRED' OR (b.status = 'PENDING' AND b.expires_at <= ${dbNowParam}))`;
+  }
+}
+
+function tabGroupSortExpr(tab: OwnerPaymentTab): { selectExpr: string; orderBy: string } {
+  switch (tab) {
+    case 'needs_review':
+      return {
+        selectExpr: `MIN(b.expires_at) AS sort_primary, MIN(b.proof_submitted_at) AS sort_secondary`,
+        orderBy: `sort_primary ASC NULLS LAST, sort_secondary ASC`,
+      };
+    case 'approved':
+      return {
+        selectExpr: `MAX(b.updated_at) AS sort_primary, MAX(b.proof_submitted_at) AS sort_secondary`,
+        orderBy: `sort_primary DESC NULLS LAST, sort_secondary DESC`,
+      };
+    case 'rejected':
+      return {
+        selectExpr: `MAX(b.cancelled_at) AS sort_primary, MAX(b.proof_submitted_at) AS sort_secondary`,
+        orderBy: `sort_primary DESC NULLS LAST, sort_secondary DESC`,
+      };
+    case 'expired':
+      return {
+        selectExpr: `MAX(b.expires_at) AS sort_primary, MAX(b.proof_submitted_at) AS sort_secondary`,
+        orderBy: `sort_primary DESC NULLS LAST, sort_secondary DESC`,
+      };
+  }
+}
+
+export async function listOwnerPayments(
+  pool: Pool,
+  query: OwnerPaymentsQuery,
+  actor: { id: string; role: Role },
+): Promise<OwnerPaymentsListResponse> {
+  if (actor.role !== 'OWNER' && actor.role !== 'ADMIN') {
+    throw new BookingError(403, 'Only owner or admin accounts can view payment reviews.');
+  }
+
+  const metaRes =
+    actor.role === 'OWNER'
+      ? await pool.query<{ timezone: string; currency: string; db_now: Date }>(
+          `SELECT s.timezone, s.currency, now() AS db_now
+           FROM public.venues v
+           JOIN public.venue_settings s ON s.venue_id = v.id
+           WHERE v.owner_id = $1
+           LIMIT 1`,
+          [actor.id],
+        )
+      : query.venue_id
+        ? await pool.query<{ timezone: string; currency: string; db_now: Date }>(
+            `SELECT s.timezone, s.currency, now() AS db_now
+             FROM public.venue_settings s
+             WHERE s.venue_id = $1`,
+            [query.venue_id],
+          )
+        : await pool.query<{ timezone: string; currency: string; db_now: Date }>(
+            `SELECT s.timezone, s.currency, now() AS db_now
+             FROM public.venues v
+             JOIN public.venue_settings s ON s.venue_id = v.id
+             ORDER BY v.created_at ASC, v.name ASC
+             LIMIT 1`,
+          );
+
+  const meta = metaRes.rows[0] ?? {
+    timezone: 'Asia/Manila',
+    currency: 'PHP',
+    db_now: new Date(),
+  };
+
+  const baseConditions = [`b.kind = 'ONLINE'`, `b.proof_submitted_at IS NOT NULL`];
+  const baseParams: unknown[] = [];
+
+  if (actor.role === 'OWNER') {
+    // Strictly derived from session; ignore any client-supplied venue_id.
+    baseParams.push(actor.id);
+    baseConditions.push(`v.owner_id = $${baseParams.length}`);
+  } else if (query.venue_id) {
+    baseParams.push(query.venue_id);
+    baseConditions.push(`c.venue_id = $${baseParams.length}`);
+  }
+
+  const dbNowParam = `$${baseParams.length + 1}`;
+  const countParams = [...baseParams, meta.db_now];
+  const baseWhere = baseConditions.join(' AND ');
+
+  const countsRes = await pool.query<OwnerPaymentTabCounts>(
+    `SELECT
+       COUNT(DISTINCT COALESCE(b.booking_group_id, b.id)) FILTER (
+         WHERE ${tabConditionSql('needs_review', dbNowParam)}
+       )::int AS needs_review,
+       COUNT(DISTINCT COALESCE(b.booking_group_id, b.id)) FILTER (
+         WHERE ${tabConditionSql('approved', dbNowParam)}
+       )::int AS approved,
+       COUNT(DISTINCT COALESCE(b.booking_group_id, b.id)) FILTER (
+         WHERE ${tabConditionSql('rejected', dbNowParam)}
+       )::int AS rejected,
+       COUNT(DISTINCT COALESCE(b.booking_group_id, b.id)) FILTER (
+         WHERE ${tabConditionSql('expired', dbNowParam)}
+       )::int AS expired
+     FROM public.bookings b
+     JOIN public.courts c ON c.id = b.court_id
+     JOIN public.venues v ON v.id = c.venue_id
+     WHERE ${baseWhere}`,
+    countParams,
+  );
+
+  const counts: OwnerPaymentTabCounts = countsRes.rows[0] ?? {
+    needs_review: 0,
+    approved: 0,
+    rejected: 0,
+    expired: 0,
+  };
+
+  const offset = (query.page - 1) * query.limit;
+  const tabNeedsDbNow = query.tab === 'needs_review' || query.tab === 'expired';
+  const listBaseParams = tabNeedsDbNow ? [...baseParams, meta.db_now] : [...baseParams];
+  const tabCond = tabConditionSql(query.tab, dbNowParam);
+  const { selectExpr, orderBy } = tabGroupSortExpr(query.tab);
+  const limitParam = `$${listBaseParams.length + 1}`;
+  const offsetParam = `$${listBaseParams.length + 2}`;
+  const listParams = [...listBaseParams, query.limit, offset];
+
+  // Never select proof_file_key, booker_email, booker_phone, or guest contact fields.
+  const rowsRes = await pool.query<{
+    id: string;
+    booking_group_id: string | null;
+    venue_id: string;
+    venue_name: string;
+    court_id: string;
+    court_name: string;
+    court_type: string;
+    booker_name: string | null;
+    status: BookingStatus;
+    start_at: Date;
+    end_at: Date;
+    total_price: number;
+    expires_at: Date | null;
+    proof_submitted_at: Date;
+    payment_reference: string | null;
+    rejection_reason: string | null;
+    timezone: string;
+    currency: string;
+  }>(
+    `WITH matching_groups AS (
+       SELECT
+         COALESCE(b.booking_group_id, b.id) AS group_key,
+         ${selectExpr}
+       FROM public.bookings b
+       JOIN public.courts c ON c.id = b.court_id
+       JOIN public.venues v ON v.id = c.venue_id
+       WHERE ${baseWhere}
+         AND ${tabCond}
+       GROUP BY COALESCE(b.booking_group_id, b.id)
+       ORDER BY ${orderBy}
+       LIMIT ${limitParam}
+       OFFSET ${offsetParam}
+     )
+     SELECT
+       b.id,
+       b.booking_group_id,
+       c.venue_id,
+       v.name AS venue_name,
+       b.court_id,
+       c.name AS court_name,
+       c.type AS court_type,
+       u.name AS booker_name,
+       b.status,
+       b.start_at,
+       b.end_at,
+       b.total_price,
+       b.expires_at,
+       b.proof_submitted_at,
+       b.payment_reference,
+       b.rejection_reason,
+       s.timezone,
+       s.currency
+     FROM matching_groups mg
+     JOIN public.bookings b ON COALESCE(b.booking_group_id, b.id) = mg.group_key
+     JOIN public.courts c ON c.id = b.court_id
+     JOIN public.venues v ON v.id = c.venue_id
+     JOIN public.venue_settings s ON s.venue_id = c.venue_id
+     LEFT JOIN public.users u ON u.id = b.user_id
+     WHERE ${baseWhere}
+       AND ${tabCond}
+     ORDER BY ${orderBy.replaceAll('sort_primary', 'mg.sort_primary').replaceAll('sort_secondary', 'mg.sort_secondary')}, b.start_at ASC`,
+    listParams,
+  );
+
+  return {
+    tab: query.tab,
+    counts,
+    bookings: rowsRes.rows.map((row) => ({
+      id: row.id,
+      booking_group_id: row.booking_group_id,
+      venue_id: row.venue_id,
+      venue_name: row.venue_name,
+      court_id: row.court_id,
+      court_name: row.court_name,
+      court_type: row.court_type,
+      booker_name: row.booker_name,
+      status: getEffectiveBookingStatus(row, meta.db_now),
+      start_at: row.start_at.toISOString(),
+      end_at: row.end_at.toISOString(),
+      total_price: row.total_price,
+      expires_at: row.expires_at ? row.expires_at.toISOString() : null,
+      proof_submitted_at: row.proof_submitted_at.toISOString(),
+      payment_reference: row.payment_reference,
+      rejection_reason: row.rejection_reason,
+      timezone: row.timezone,
+      currency: row.currency,
+    })),
+    total: counts[query.tab],
+    page: query.page,
+    limit: query.limit,
+    timezone: meta.timezone,
+    currency: meta.currency,
+    server_now: meta.db_now.toISOString(),
   };
 }

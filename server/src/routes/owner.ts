@@ -20,6 +20,7 @@ import {
   createBlockSchema,
   createWalkInSchema,
   ownerBookingsQuerySchema,
+  ownerPaymentsQuerySchema,
   rejectBookingSchema,
 } from '../modules/bookings/validation.js';
 import { createCourt, listAllCourts, updateCourt } from '../modules/courts/service.js';
@@ -28,7 +29,7 @@ import {
   createCourtSchema,
   patchCourtSchema,
 } from '../modules/courts/validation.js';
-import { getPaymentProofStream } from '../modules/payments/service.js';
+import { getPaymentProofStream, listOwnerPayments } from '../modules/payments/service.js';
 import { getVenueSettings, updateVenueSettings } from '../modules/settings/service.js';
 import { patchSettingsSchema } from '../modules/settings/validation.js';
 import {
@@ -339,6 +340,32 @@ export function createOwnerRouter(deps: OwnerRouterDeps): Router {
         true,
       );
       res.json({ settings });
+    } catch (err) {
+      if (err instanceof BookingError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  // Payment review queue (tabs + group counts, zero PII)
+  router.get('/payments', async (req, res, next) => {
+    try {
+      const parsed = ownerPaymentsQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        res.status(422).json({
+          error: parsed.error.issues[0]?.message ?? 'Invalid payment filter parameters.',
+        });
+        return;
+      }
+
+      const data = await listOwnerPayments(deps.pool, parsed.data, {
+        id: req.authUser!.id,
+        role: req.authUser!.role,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(data);
     } catch (err) {
       if (err instanceof BookingError) {
         res.status(err.statusCode).json({ error: err.message });

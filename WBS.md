@@ -98,3 +98,14 @@
   - Role matrix on `GET /api/bookings/:id/history`: guest `401`, other booker/owner `404`, booker sees own history without `PROOF_VIEWED`, admin sees all; zero PII, `proof_file_key`, `actor_user_id`, or secrets in responses.
   - Pre-`0006` bookings show `"No history recorded"` (no backfill).
   - Full `pickle_test` suite passes (`18/18` files, `95/95` tests), with `0006` held off dev `postgres` until `DATABASE_URL` points at a clean core DB.
+
+## Owner Payment Review Upgrade (`.agents/plans/audit-trail.md` — Step (b))
+- Goal: Upgrade `/owner/payments` with `GET /api/owner/payments` (zero new DB columns), keyboard-accessible tabs with split-group counts (`Needs review`, `Approved`, `Rejected`, `Expired`), per-tab `"All caught up"` empty states, live review countdown, deduplicated proof thumbnails, mini Approve (confirm modal) / Reject (reason modal) / View proof buttons on `Needs review`, read-only other tabs (no `"Paid"` status), `410`/`409`/`404` refresh handling, and focus/visibility refresh.
+- Depends on: Booking & Payment Audit Trail (Step (a)).
+- Done when:
+  - Each tab returns the exact matching items and split-group-deduplicated counts.
+  - Explicit Rejected rule: cancelled proof-submitted bookings with a reason do NOT appear in the Rejected tab (`rejection_reason IS NOT NULL` only).
+  - Double approve is safe (`1×200`, `1×409`, `1` `APPROVED` audit entry); reject requires a non-empty reason; expired returns `410`.
+  - Role matrix: guest `401`, `BOOKER` `403`, other owner `404` (session-derived venue), `ADMIN` all venues + optional `?venue_id=`.
+  - Zero `proof_file_key`, `proofs/`, email, or phone fields appear in list responses (`booker_name` present); `Cache-Control: no-store`.
+  - Full `pickle_test` suite passes (`20/20` files, `99/99` tests), migrations `0001`–`0006` untouched.

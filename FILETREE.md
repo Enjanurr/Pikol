@@ -84,7 +84,8 @@ pickle-court/
                       (online, walk-in, block, cancel, approve, reject,
                       no-show, sweep, owner list, user->court locks) [S1, S3-S5]
         payments/     service.ts (atomic one-time proof upload,
-                      Express-only proof streaming)          [S3-S4]
+                      Express-only proof streaming, GET /api/owner/payments
+                      tabbed queue & counts)                 [S3-S4]
         jobs/         sweep.ts (sleep/restart-safe sweep)    [S3, S5]
       lib/            db.ts, env.ts, time.ts (whole-hour venue tz helpers),
                       storage.ts (magic-byte check + private Supabase REST)
@@ -92,7 +93,8 @@ pickle-court/
       helpers/        reset-db.ts (privileged core migration & test reset helper)
       unit/           auth.test.ts, time.test.ts, slice2.test.ts,
                       slice3.test.ts, slice4.test.ts, slice5.test.ts,
-                      split-hours.test.ts, audit-trail.test.ts
+                      split-hours.test.ts, audit-trail.test.ts,
+                      owner-payments.test.ts
       integration/    auth/auth.integration.test.ts,
                       bookings/bookings.integration.test.ts,
                       slice2/slice2.integration.test.ts,
@@ -102,6 +104,7 @@ pickle-court/
                       slice6/slice6.integration.test.ts,
                       multi-owner/multi-owner.integration.test.ts,
                       split-hours/split-hours.integration.test.ts,
-                      audit-trail/audit-trail.integration.test.ts (pickle_test)
+                      audit-trail/audit-trail.integration.test.ts,
+                      owner-payments/owner-payments.integration.test.ts (pickle_test)
   tests/
     e2e/

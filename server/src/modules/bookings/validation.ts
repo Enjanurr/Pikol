@@ -139,7 +139,18 @@ export const createBlockSchema = z.object({
     .max(500, 'Block reason must be at most 500 characters.'),
 });
 
+export const ownerPaymentTabSchema = z.enum(['needs_review', 'approved', 'rejected', 'expired']);
+
+export const ownerPaymentsQuerySchema = z.object({
+  tab: ownerPaymentTabSchema.default('needs_review'),
+  venue_id: z.string().uuid('Invalid venue_id.').optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
 export type CreateBookingRequest = z.infer<typeof createBookingSchema>;
 export type OwnerBookingsQuery = z.infer<typeof ownerBookingsQuerySchema>;
+export type OwnerPaymentTab = z.infer<typeof ownerPaymentTabSchema>;
+export type OwnerPaymentsQuery = z.infer<typeof ownerPaymentsQuerySchema>;
 export type CreateWalkInRequest = z.infer<typeof createWalkInSchema>;
 export type CreateBlockRequest = z.infer<typeof createBlockSchema>;

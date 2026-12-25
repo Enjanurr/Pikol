@@ -299,6 +299,69 @@ export async function fetchOwnerBookings(params?: {
   return (await res.json()) as OwnerBookingsResponse;
 }
 
+export type OwnerPaymentTab = 'needs_review' | 'approved' | 'rejected' | 'expired';
+
+export interface OwnerPaymentItemView {
+  id: string;
+  booking_group_id: string | null;
+  venue_id: string;
+  venue_name: string;
+  court_id: string;
+  court_name: string;
+  court_type: string;
+  booker_name: string | null;
+  status: BookingStatus;
+  start_at: string;
+  end_at: string;
+  total_price: number;
+  expires_at: string | null;
+  proof_submitted_at: string;
+  payment_reference: string | null;
+  rejection_reason: string | null;
+  timezone: string;
+  currency: string;
+}
+
+export interface OwnerPaymentTabCounts {
+  needs_review: number;
+  approved: number;
+  rejected: number;
+  expired: number;
+}
+
+export interface OwnerPaymentsResponse {
+  tab: OwnerPaymentTab;
+  counts: OwnerPaymentTabCounts;
+  bookings: OwnerPaymentItemView[];
+  total: number;
+  page: number;
+  limit: number;
+  timezone: string;
+  currency: string;
+  server_now: string;
+}
+
+export async function fetchOwnerPayments(params?: {
+  tab?: OwnerPaymentTab;
+  venue_id?: string;
+  page?: number;
+  limit?: number;
+}): Promise<OwnerPaymentsResponse> {
+  const search = new URLSearchParams();
+  if (params?.tab) search.set('tab', params.tab);
+  if (params?.venue_id) search.set('venue_id', params.venue_id);
+  if (params?.page !== undefined) search.set('page', String(params.page));
+  if (params?.limit !== undefined) search.set('limit', String(params.limit));
+
+  const query = search.toString();
+  const path = query ? `/api/owner/payments?${query}` : '/api/owner/payments';
+  const res = await apiFetch(path, { method: 'GET', cache: 'no-store' });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res, 'Failed to load payments.'));
+  }
+  return (await res.json()) as OwnerPaymentsResponse;
+}
+
 export async function fetchOwnerProofBlob(bookingId: string): Promise<Blob> {
   const res = await apiFetch(`/api/owner/bookings/${encodeURIComponent(bookingId)}/proof`, {
     method: 'GET',
@@ -535,7 +598,15 @@ export function formatMergedRanges(
   return `${dateFmt.format(new Date(sorted[0].start_at))} · ${formatBlockTimesOnly(sorted, timeZone)} (${timeZone})`;
 }
 
-export interface GroupedBookings<T extends SafeBookingView> {
+export interface GroupableBooking {
+  id: string;
+  booking_group_id: string | null;
+  start_at: string;
+  end_at: string;
+  total_price: number;
+}
+
+export interface GroupedBookings<T extends GroupableBooking> {
   key: string;
   groupId: string | null;
   primary: T;
@@ -544,7 +615,7 @@ export interface GroupedBookings<T extends SafeBookingView> {
   totalHours: number;
 }
 
-export function groupBookingsByGroupId<T extends SafeBookingView>(
+export function groupBookingsByGroupId<T extends GroupableBooking>(
   rows: ReadonlyArray<T>,
 ): GroupedBookings<T>[] {
   const result: GroupedBookings<T>[] = [];

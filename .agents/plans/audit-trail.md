@@ -1,5 +1,5 @@
 # Booking & Payment Audit Trail + Owner Payment Review Upgrade
-Status: Step (a) Audit Trail complete, verified on `pickle_test`, and committed on `develop` (pending Step (b); **NOT applied to dev DB `postgres`** because `postgres` contains experimental-branch migration history and tables not present on `develop`).
+Status: Step (a) committed on `develop` (`c94a6d2`); Step (b) Owner Payment Review (`/owner/payments`) upgrade complete and verified on `pickle_test` (committed on `develop`; **no new DB migration/columns**; `0006` still held off dev `postgres` until `DATABASE_URL` points at a clean core DB).
 Branch: `develop` (no new branch created; base commit `87ee9f8`).
 
 ## Approved Conditions
