@@ -73,6 +73,14 @@ export const rejectBookingSchema = z.object({
     .max(500, 'Rejection reason must be at most 500 characters.'),
 });
 
+export const cancelBookingSchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .min(1, 'Cancellation reason is required.')
+    .max(500, 'Cancellation reason must be at most 500 characters.'),
+});
+
 const venueDateParamSchema = z
   .string()
   .trim()

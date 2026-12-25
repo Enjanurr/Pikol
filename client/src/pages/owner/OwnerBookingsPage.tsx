@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Alert } from '../../components/Alert';
+import { CancelBookingModal } from '../../components/CancelBookingModal';
 import { BlockIcon, PlusIcon, RefreshIcon } from '../../components/Icons';
 import { Modal } from '../../components/Modal';
 import { KindBadge, StatusBadge } from '../../components/StatusBadge';
@@ -77,6 +78,7 @@ export function OwnerBookingsPage() {
     id: string;
     type: 'cancel' | 'no-show';
   } | null>(null);
+  const [cancelModalError, setCancelModalError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Walk-in form
@@ -231,13 +233,20 @@ export function OwnerBookingsPage() {
     }
   };
 
-  const handleExecuteAction = async (bookingId: string, type: 'cancel' | 'no-show') => {
+  const handleExecuteAction = async (
+    bookingId: string,
+    type: 'cancel' | 'no-show',
+    reason?: string,
+  ) => {
     setBusyId(bookingId);
     setActionError(null);
     setActionNotice(null);
+    if (type === 'cancel') {
+      setCancelModalError(null);
+    }
     try {
       if (type === 'cancel') {
-        await cancelBooking(bookingId);
+        await cancelBooking(bookingId, reason ?? '');
         setActionNotice('Booking cancelled. The court slot is open again.');
       } else {
         await markBookingNoShow(bookingId);
@@ -246,10 +255,19 @@ export function OwnerBookingsPage() {
       setConfirmAction(null);
       await loadBookings();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Action failed.');
-      if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
-        setConfirmAction(null);
-        await loadBookings();
+      const message = err instanceof ApiError ? err.message : 'Action failed.';
+      if (type === 'cancel') {
+        setCancelModalError(message);
+        if (err instanceof ApiError && err.status === 409) {
+          setConfirmAction(null);
+          await loadBookings();
+        }
+      } else {
+        setActionError(message);
+        if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
+          setConfirmAction(null);
+          await loadBookings();
+        }
       }
     } finally {
       setBusyId(null);
@@ -295,20 +313,16 @@ export function OwnerBookingsPage() {
       return <span className="text-xs text-ink-muted">—</span>;
     }
 
-    if (confirmAction?.id === booking.id) {
+    if (confirmAction?.id === booking.id && confirmAction.type === 'no-show') {
       return (
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
             className={BTN_DANGER}
             disabled={busyId === booking.id}
-            onClick={() => void handleExecuteAction(booking.id, confirmAction.type)}
+            onClick={() => void handleExecuteAction(booking.id, 'no-show')}
           >
-            {busyId === booking.id
-              ? 'Working...'
-              : confirmAction.type === 'cancel'
-                ? 'Confirm cancel'
-                : 'Confirm no-show'}
+            {busyId === booking.id ? 'Working...' : 'Confirm no-show'}
           </button>
           <button
             type="button"
@@ -337,7 +351,10 @@ export function OwnerBookingsPage() {
           <button
             type="button"
             className={BTN_DANGER}
-            onClick={() => setConfirmAction({ id: booking.id, type: 'cancel' })}
+            onClick={() => {
+              setCancelModalError(null);
+              setConfirmAction({ id: booking.id, type: 'cancel' });
+            }}
           >
             Cancel
           </button>
@@ -949,6 +966,22 @@ export function OwnerBookingsPage() {
           </div>
         </form>
       </Modal>
+
+      <CancelBookingModal
+        open={confirmAction?.type === 'cancel'}
+        audience="staff"
+        busy={Boolean(confirmAction?.type === 'cancel' && busyId === confirmAction.id)}
+        error={cancelModalError}
+        onClose={() => {
+          setConfirmAction(null);
+          setCancelModalError(null);
+        }}
+        onConfirm={(reason) => {
+          if (confirmAction?.type === 'cancel') {
+            return handleExecuteAction(confirmAction.id, 'cancel', reason);
+          }
+        }}
+      />
     </section>
   );
 }

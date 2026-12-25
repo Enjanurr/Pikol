@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Alert } from '../../components/Alert';
+import { BookingHistoryPanel } from '../../components/BookingHistoryPanel';
+import { CancelBookingModal } from '../../components/CancelBookingModal';
 import { ClockIcon } from '../../components/Icons';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
@@ -67,6 +69,7 @@ export function BookingDetailPage() {
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [cancelNotice, setCancelNotice] = useState<string | null>(null);
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -168,6 +171,7 @@ export function BookingDetailPage() {
       setServerOffsetMs(Date.parse(res.server_now) - Date.now());
       setFile(null);
       setConfirmUpload(false);
+      setHistoryRefreshKey((prev) => prev + 1);
       setUploadNotice('Payment proof uploaded. Your booking is now awaiting staff review.');
     } catch (err) {
       setConfirmUpload(false);
@@ -184,20 +188,21 @@ export function BookingDetailPage() {
     }
   };
 
-  const handleCancel = async () => {
+  const handleCancel = async (reason: string) => {
     if (!detail) return;
     setCancelling(true);
     setCancelError(null);
     setCancelNotice(null);
     try {
-      const res = await cancelBooking(detail.booking.id);
+      const res = await cancelBooking(detail.booking.id, reason);
       setDetail(res);
       setServerOffsetMs(Date.parse(res.server_now) - Date.now());
       setConfirmCancel(false);
+      setHistoryRefreshKey((prev) => prev + 1);
       setCancelNotice('Booking cancelled. The court slot is open again.');
     } catch (err) {
       setCancelError(err instanceof ApiError ? err.message : 'Unable to cancel booking.');
-      if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
+      if (err instanceof ApiError && err.status === 409) {
         setConfirmCancel(false);
         await load();
       }
@@ -468,43 +473,17 @@ export function BookingDetailPage() {
 
         {booking.can_cancel && (
           <div className="border-t border-border pt-4">
-            {confirmCancel ? (
-              <div className="space-y-3">
-                <p className="m-0 text-sm text-ink-secondary">
-                  Cancel this booking and reopen the court slot for others?
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className={BTN_DANGER}
-                    disabled={cancelling}
-                    onClick={() => void handleCancel()}
-                  >
-                    {cancelling ? 'Cancelling...' : 'Confirm cancellation'}
-                  </button>
-                  <button
-                    type="button"
-                    className={BTN_SECONDARY}
-                    disabled={cancelling}
-                    onClick={() => setConfirmCancel(false)}
-                  >
-                    Keep booking
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className={BTN_DANGER}
-                onClick={() => {
-                  setCancelError(null);
-                  setCancelNotice(null);
-                  setConfirmCancel(true);
-                }}
-              >
-                Cancel booking
-              </button>
-            )}
+            <button
+              type="button"
+              className={BTN_DANGER}
+              onClick={() => {
+                setCancelError(null);
+                setCancelNotice(null);
+                setConfirmCancel(true);
+              }}
+            >
+              Cancel booking
+            </button>
           </div>
         )}
 
@@ -521,7 +500,25 @@ export function BookingDetailPage() {
             Browse availability
           </Link>
         </div>
+
+        <BookingHistoryPanel
+          bookingId={booking.id}
+          refreshKey={historyRefreshKey}
+          embedded
+        />
       </div>
+
+      <CancelBookingModal
+        open={confirmCancel}
+        audience={user?.role === 'OWNER' || user?.role === 'ADMIN' ? 'staff' : 'booker'}
+        busy={cancelling}
+        error={cancelError}
+        onClose={() => {
+          setConfirmCancel(false);
+          setCancelError(null);
+        }}
+        onConfirm={handleCancel}
+      />
     </section>
   );
 }

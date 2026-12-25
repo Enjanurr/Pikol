@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { resetTestDatabase } from '../../helpers/reset-db.js';
 import { seedInitialAccounts, seedVenueAndCourts } from '../../../db/seed/index.js';
 import { createPool } from '../../../src/lib/db.js';
 import { addDaysToDateString, getVenueLocalParts, venueDateHourToUtc } from '../../../src/lib/time.js';
@@ -71,10 +72,11 @@ describe('Slice 1 Bookings schema & integrity (real PostgreSQL)', () => {
         ),
     );
 
-    // Apply Slice 1 + Slice 6 + Multi-Owner migrations cleanly from scratch on test DB.
+    // Apply Slice 1 + Slice 6 + Multi-Owner + Split-Hours + Audit Trail migrations cleanly from scratch on test DB.
     await pool.query(
-      'DROP TABLE IF EXISTS public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
+      'DROP TABLE IF EXISTS public.booking_audit_logs, public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
     );
+    await pool.query('DROP FUNCTION IF EXISTS public.prevent_booking_audit_logs_mutation()');
     const slice1Raw = await readFile(
       resolve(__dirname, '../../../db/migrations/0002_slice1_bookings.sql'),
       'utf8',
@@ -100,15 +102,19 @@ describe('Slice 1 Bookings schema & integrity (real PostgreSQL)', () => {
     );
     await pool.query(splitHoursRaw.split('-- Down Migration')[0]);
 
+    const auditTrailRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0006_booking_audit_trail.sql'),
+      'utf8',
+    );
+    await pool.query(auditTrailRaw.split('-- Down Migration')[0]);
+
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     const todayVenue = getVenueLocalParts(nowRes.rows[0].db_now, 'Asia/Manila').date;
     tomorrowDate = addDaysToDateString(todayVenue, 1);
   });
 
   beforeEach(async () => {
-    await pool.query(
-      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.venues, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
-    );
+    await resetTestDatabase(pool);
     await seedInitialAccounts(pool, {
       DATABASE_URL: process.env.TEST_DATABASE_URL!,
       OWNER_EMAIL: 'fixture-owner@example.com',

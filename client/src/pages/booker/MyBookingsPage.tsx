@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert } from '../../components/Alert';
+import { CancelBookingModal } from '../../components/CancelBookingModal';
 import { StatusBadge } from '../../components/StatusBadge';
 import { ApiError } from '../../lib/api-client';
 import {
@@ -30,6 +31,7 @@ export function MyBookingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [cancelModalError, setCancelModalError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
@@ -50,20 +52,26 @@ export function MyBookingsPage() {
     void load();
   }, [load]);
 
-  const handleConfirmCancel = async (bookingId: string) => {
+  const handleConfirmCancel = async (bookingId: string, reason: string) => {
     setCancellingId(bookingId);
+    setCancelModalError(null);
     setActionError(null);
     setActionNotice(null);
     try {
-      await cancelBooking(bookingId);
+      await cancelBooking(bookingId, reason);
       setConfirmCancelId(null);
       setActionNotice('Booking cancelled. The court slot is open again.');
       await load();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Unable to cancel booking.');
+      const message = err instanceof ApiError ? err.message : 'Unable to cancel booking.';
       if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
-        setConfirmCancelId(null);
-        await load();
+        setCancelModalError(message);
+        if (err.status === 409) {
+          setConfirmCancelId(null);
+          await load();
+        }
+      } else {
+        setCancelModalError(message);
       }
     } finally {
       setCancellingId(null);
@@ -87,39 +95,20 @@ export function MyBookingsPage() {
         <Link className={anyPendingUnproofed ? BTN_PRIMARY : BTN_SECONDARY} to={`/bookings/${booking.id}`}>
           {anyPendingUnproofed ? 'Upload proof' : 'View details'}
         </Link>
-        {canCancelGroup &&
-          (confirmCancelId === booking.id ? (
-            <>
-              <button
-                type="button"
-                className={BTN_DANGER}
-                disabled={cancellingId === booking.id}
-                onClick={() => void handleConfirmCancel(booking.id)}
-              >
-                {cancellingId === booking.id ? 'Cancelling...' : 'Confirm cancel'}
-              </button>
-              <button
-                type="button"
-                className={BTN_SECONDARY}
-                disabled={cancellingId === booking.id}
-                onClick={() => setConfirmCancelId(null)}
-              >
-                Keep
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className={BTN_DANGER}
-              onClick={() => {
-                setActionError(null);
-                setActionNotice(null);
-                setConfirmCancelId(booking.id);
-              }}
-            >
-              Cancel
-            </button>
-          ))}
+        {canCancelGroup && (
+          <button
+            type="button"
+            className={BTN_DANGER}
+            onClick={() => {
+              setActionError(null);
+              setActionNotice(null);
+              setCancelModalError(null);
+              setConfirmCancelId(booking.id);
+            }}
+          >
+            Cancel
+          </button>
+        )}
       </div>
     );
   };
@@ -284,6 +273,22 @@ export function MyBookingsPage() {
           </div>
         </div>
       )}
+
+      <CancelBookingModal
+        open={Boolean(confirmCancelId)}
+        audience="booker"
+        busy={Boolean(confirmCancelId && cancellingId === confirmCancelId)}
+        error={cancelModalError}
+        onClose={() => {
+          setConfirmCancelId(null);
+          setCancelModalError(null);
+        }}
+        onConfirm={(reason) => {
+          if (confirmCancelId) {
+            return handleConfirmCancel(confirmCancelId, reason);
+          }
+        }}
+      />
     </section>
   );
 }

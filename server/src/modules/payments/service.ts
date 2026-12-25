@@ -8,6 +8,8 @@ import {
   type ProofStreamResult,
 } from '../../lib/storage.js';
 import type { Role } from '../auth/types.js';
+import { insertBookingAuditLogs } from '../bookings/audit.js';
+import { getEffectiveBookingStatus } from '../bookings/rules.js';
 import { getBookingById, type SafeBookingView } from '../bookings/service.js';
 import { BookingError, type BookingStatus } from '../bookings/types.js';
 
@@ -140,9 +142,13 @@ export async function submitPaymentProof(
         id: string;
         booking_group_id: string | null;
         court_id: string;
+        venue_id: string;
         user_id: string | null;
       }>(
-        `SELECT id, booking_group_id, court_id, user_id FROM public.bookings WHERE id = $1`,
+        `SELECT b.id, b.booking_group_id, b.court_id, c.venue_id, b.user_id
+         FROM public.bookings b
+         JOIN public.courts c ON c.id = b.court_id
+         WHERE b.id = $1`,
         [input.bookingId],
       );
       const target = targetRes.rows[0];
@@ -235,6 +241,21 @@ export async function submitPaymentProof(
          WHERE b.id = ANY($1::uuid[])`,
         [ids, objectKey, input.paymentReference, earliestStartAt],
       );
+
+      await insertBookingAuditLogs(
+        client,
+        lockedRows.map((row) => ({
+          bookingId: row.id,
+          bookingGroupId: target.booking_group_id,
+          venueId: target.venue_id,
+          actorUserId: actor.id,
+          actorRole: 'BOOKER',
+          action: 'PROOF_UPLOADED',
+          fromStatus: 'PENDING',
+          toStatus: 'PENDING',
+          reason: null,
+        })),
+      );
     });
   } catch (err) {
     // Lost a race or hold expired mid-upload: clean up the orphan object.
@@ -264,8 +285,27 @@ export async function getPaymentProofStream(
     throw new BookingError(403, 'Only owner or admin accounts can view payment proofs.');
   }
 
-  const res = await pool.query<{ proof_file_key: string | null; venue_owner_id: string }>(
-    `SELECT b.proof_file_key, v.owner_id AS venue_owner_id
+  const res = await pool.query<{
+    id: string;
+    booking_group_id: string | null;
+    venue_id: string;
+    status: BookingStatus;
+    expires_at: Date | null;
+    end_at: Date;
+    proof_file_key: string | null;
+    venue_owner_id: string;
+    db_now: Date;
+  }>(
+    `SELECT
+       b.id,
+       b.booking_group_id,
+       c.venue_id,
+       b.status,
+       b.expires_at,
+       b.end_at,
+       b.proof_file_key,
+       v.owner_id AS venue_owner_id,
+       now() AS db_now
      FROM public.bookings b
      JOIN public.courts c ON c.id = b.court_id
      JOIN public.venues v ON v.id = c.venue_id
@@ -278,6 +318,45 @@ export async function getPaymentProofStream(
   }
 
   const stream = await storage.getProofStream(row.proof_file_key);
+
+  await withTransaction(pool, async (client) => {
+    const affectedRows = row.booking_group_id
+      ? (
+          await client.query<{
+            id: string;
+            status: BookingStatus;
+            expires_at: Date | null;
+            end_at: Date;
+            db_now: Date;
+          }>(
+            `SELECT id, status, expires_at, end_at, now() AS db_now
+             FROM public.bookings
+             WHERE booking_group_id = $1
+             ORDER BY start_at ASC`,
+            [row.booking_group_id],
+          )
+        ).rows
+      : [row];
+
+    await insertBookingAuditLogs(
+      client,
+      affectedRows.map((item) => {
+        const effectiveStatus = getEffectiveBookingStatus(item, item.db_now);
+        return {
+          bookingId: item.id,
+          bookingGroupId: row.booking_group_id,
+          venueId: row.venue_id,
+          actorUserId: actor.id,
+          actorRole: actor.role,
+          action: 'PROOF_VIEWED',
+          fromStatus: effectiveStatus,
+          toStatus: effectiveStatus,
+          reason: null,
+        };
+      }),
+    );
+  });
+
   return {
     contentType: resolveSafeProofContentType(stream.contentType, row.proof_file_key),
     body: stream.body,

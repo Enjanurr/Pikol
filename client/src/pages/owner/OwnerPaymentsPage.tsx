@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Alert } from '../../components/Alert';
+import { BookingHistoryPanel } from '../../components/BookingHistoryPanel';
 import { RefreshIcon } from '../../components/Icons';
 import { Modal } from '../../components/Modal';
 import { ApiError } from '../../lib/api-client';
@@ -35,6 +36,7 @@ export function OwnerPaymentsPage() {
   const [proofUrl, setProofUrl] = useState<string | null>(null);
   const [proofLoading, setProofLoading] = useState(false);
   const [proofError, setProofError] = useState<string | null>(null);
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
   const [rejectReason, setRejectReason] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
@@ -84,6 +86,7 @@ export function OwnerPaymentsPage() {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
         setProofUrl(objectUrl);
+        setHistoryRefreshKey((prev) => prev + 1);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -463,6 +466,12 @@ export function OwnerPaymentsPage() {
                 )}
               </div>
             </div>
+
+            <BookingHistoryPanel
+              bookingId={selected.primary.id}
+              refreshKey={historyRefreshKey}
+              embedded
+            />
           </div>
         )}
       </Modal>

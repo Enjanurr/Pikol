@@ -8,6 +8,7 @@ import type { Express } from 'express';
 import type { Pool } from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { resetTestDatabase } from '../../helpers/reset-db.js';
 import { seedInitialAccounts, seedVenueAndCourts } from '../../../db/seed/index.js';
 import { createApp } from '../../../src/app.js';
 import { createPool } from '../../../src/lib/db.js';
@@ -144,8 +145,9 @@ describe('Slice 6 Per-Owner Court & Booking Scoping and Admin-Only Settings (rea
     );
 
     await pool.query(
-      'DROP TABLE IF EXISTS public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
+      'DROP TABLE IF EXISTS public.booking_audit_logs, public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
     );
+    await pool.query('DROP FUNCTION IF EXISTS public.prevent_booking_audit_logs_mutation()');
     const slice1Raw = await readFile(resolve(__dirname, '../../../db/migrations/0002_slice1_bookings.sql'), 'utf8');
     const [s1Up] = slice1Raw.split('-- Down Migration');
     await pool.query(s1Up);
@@ -162,6 +164,12 @@ describe('Slice 6 Per-Owner Court & Booking Scoping and Admin-Only Settings (rea
     );
     await pool.query(splitHoursRaw.split('-- Down Migration')[0]);
 
+    const auditTrailRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0006_booking_audit_trail.sql'),
+      'utf8',
+    );
+    await pool.query(auditTrailRaw.split('-- Down Migration')[0]);
+
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     tomorrowDate = addDaysToDateString(getVenueLocalParts(nowRes.rows[0].db_now, 'Asia/Manila').date, 1);
   });
@@ -169,9 +177,7 @@ describe('Slice 6 Per-Owner Court & Booking Scoping and Admin-Only Settings (rea
   beforeEach(async () => {
     const mem = createMemoryProofStorage();
     app = createApp({ pool, config, proofStorage: mem.storage, disableRateLimit: true });
-    await pool.query(
-      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.venues, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
-    );
+    await resetTestDatabase(pool);
     await seedInitialAccounts(pool, { DATABASE_URL: config.databaseUrl, ...SEED_ENV });
     await seedVenueAndCourts(pool);
   });
@@ -358,7 +364,7 @@ describe('Slice 6 Per-Owner Court & Booking Scoping and Admin-Only Settings (rea
       .post(`/api/bookings/${bookingId}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', ownerB.cookie)
-      .send({})
+      .send({ reason: 'Test cancellation' })
       .expect(404);
     await request(app)
       .post(`/api/owner/bookings/${bookingId}/no-show`)

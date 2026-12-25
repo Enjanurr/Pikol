@@ -7,6 +7,7 @@ import type { Express } from 'express';
 import type { Pool } from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { resetTestDatabase } from '../../helpers/reset-db.js';
 import { seedInitialAccounts } from '../../../db/seed/index.js';
 import { createApp } from '../../../src/app.js';
 import { createPool } from '../../../src/lib/db.js';
@@ -88,7 +89,7 @@ describe('Phase 1 Auth integration (real PostgreSQL)', () => {
   });
 
   beforeEach(async () => {
-    await pool.query('TRUNCATE TABLE public.refresh_tokens, public.users RESTART IDENTITY CASCADE');
+    await resetTestDatabase(pool);
   });
 
   afterAll(async () => {

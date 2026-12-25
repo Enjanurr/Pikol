@@ -16,7 +16,7 @@ pickle-court/
     reference/        schema.md, ui-api.md, user-flows.md
     plans/            phase-1-auth.md, slice-1.md ... slice-6.md,
                       multi-owner.md, dashboard.md, ui-redesign.md,
-                      split-hours.md
+                      split-hours.md, audit-trail.md
     skills/           frontend-design, grill-me, piv-slice
   client/             React + Vite + TypeScript + Tailwind CSS v4 (no Supabase keys or DB URL)
     vite.config.ts    dev proxy /api -> Express (same-origin in dev)
@@ -33,7 +33,8 @@ pickle-court/
                       OwnerSettingsPage (/owner/settings)    [S2] [OWNER, ADMIN]
         admin/        AdminOwnersPage (/admin/owners — create,
                       disable, re-enable OWNER accounts)     [S5] [ADMIN]
-      components/     Alert.tsx, Icons.tsx, Modal.tsx, PortalLayout.tsx, StatusBadge.tsx
+      components/     Alert.tsx, BookingHistoryPanel.tsx, CancelBookingModal.tsx,
+                      Icons.tsx, Modal.tsx, PortalLayout.tsx, StatusBadge.tsx
       lib/            api-client.ts (same-origin credentials: include,
                       Web Locks single-flight refresh)       [P1],
                       ui.ts (Tailwind tokens, status/slot maps, button/control classes),
@@ -54,7 +55,9 @@ pickle-court/
                       0004_multi_owner_venues.sql (venues, courts.venue_id,
                       per-venue venue_settings, RLS),
                       0005_split_hour_bookings.sql (bookings.booking_group_id
-                      UUID NULL + partial index)
+                      UUID NULL + partial index),
+                      0006_booking_audit_trail.sql (append-only
+                      booking_audit_logs, immutability triggers, RLS)
       seed/           index.ts (insert-only 2 demo owners with venues,
                       ADMIN, per-venue settings, default courts)
     src/
@@ -76,18 +79,20 @@ pickle-court/
                       reactivate)                            [S2]
         settings/     validation.ts, service.ts (per-venue)  [S2, MO]
         availability/ service.ts (venue tz grid, zero PII)   [S2]
-        bookings/     types.ts, rules.ts, validation.ts, service.ts
+        bookings/     types.ts, rules.ts, validation.ts, audit.ts
+                      (transactional append-only history), service.ts
                       (online, walk-in, block, cancel, approve, reject,
-                      no-show, owner list, user->court locks) [S1, S3-S5]
+                      no-show, sweep, owner list, user->court locks) [S1, S3-S5]
         payments/     service.ts (atomic one-time proof upload,
                       Express-only proof streaming)          [S3-S4]
         jobs/         sweep.ts (sleep/restart-safe sweep)    [S3, S5]
       lib/            db.ts, env.ts, time.ts (whole-hour venue tz helpers),
                       storage.ts (magic-byte check + private Supabase REST)
     tests/
+      helpers/        reset-db.ts (privileged core migration & test reset helper)
       unit/           auth.test.ts, time.test.ts, slice2.test.ts,
                       slice3.test.ts, slice4.test.ts, slice5.test.ts,
-                      split-hours.test.ts
+                      split-hours.test.ts, audit-trail.test.ts
       integration/    auth/auth.integration.test.ts,
                       bookings/bookings.integration.test.ts,
                       slice2/slice2.integration.test.ts,
@@ -96,6 +101,7 @@ pickle-court/
                       slice5/slice5.integration.test.ts,
                       slice6/slice6.integration.test.ts,
                       multi-owner/multi-owner.integration.test.ts,
-                      split-hours/split-hours.integration.test.ts (pickle_test)
+                      split-hours/split-hours.integration.test.ts,
+                      audit-trail/audit-trail.integration.test.ts (pickle_test)
   tests/
     e2e/

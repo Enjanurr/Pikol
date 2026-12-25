@@ -89,11 +89,13 @@ describe('Multi-Owner Venues migration safety, isolation, admin writes, disabled
   let slice6UpSql: string;
   let multiOwnerUpSql: string;
   let splitHoursUpSql: string;
+  let auditTrailUpSql: string;
 
   async function resetToPre0004Schema() {
     await pool.query(
-      'DROP TABLE IF EXISTS public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
+      'DROP TABLE IF EXISTS public.booking_audit_logs, public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
     );
+    await pool.query('DROP FUNCTION IF EXISTS public.prevent_booking_audit_logs_mutation()');
     await pool.query('TRUNCATE TABLE public.refresh_tokens, public.users RESTART IDENTITY CASCADE');
     await pool.query(slice1UpSql);
     await pool.query(slice6UpSql);
@@ -103,6 +105,7 @@ describe('Multi-Owner Venues migration safety, isolation, admin writes, disabled
     await resetToPre0004Schema();
     await pool.query(multiOwnerUpSql);
     await pool.query(splitHoursUpSql);
+    await pool.query(auditTrailUpSql);
   }
 
   async function loginAs(email: string, password: string): Promise<{ cookie: string; userId: string }> {
@@ -174,6 +177,9 @@ describe('Multi-Owner Venues migration safety, isolation, admin writes, disabled
     ).split('-- Down Migration')[0];
     splitHoursUpSql = (
       await readFile(resolve(__dirname, '../../../db/migrations/0005_split_hour_bookings.sql'), 'utf8')
+    ).split('-- Down Migration')[0];
+    auditTrailUpSql = (
+      await readFile(resolve(__dirname, '../../../db/migrations/0006_booking_audit_trail.sql'), 'utf8')
     ).split('-- Down Migration')[0];
 
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
@@ -494,7 +500,7 @@ describe('Multi-Owner Venues migration safety, isolation, admin writes, disabled
     await request(app).patch(`/api/owner/venues/${venueBId}/settings`).set('Origin', APP_ORIGIN).set('Cookie', ownerA.cookie).send({ lead_cutoff_min: 10 }).expect(404);
     await request(app).patch(`/api/owner/courts/${courtBId}`).set('Origin', APP_ORIGIN).set('Cookie', ownerA.cookie).send({ hourly_rate: 100 }).expect(404);
     await request(app).get(`/api/bookings/${bookingBId}`).set('Cookie', ownerA.cookie).expect(404);
-    await request(app).post(`/api/bookings/${bookingBId}/cancel`).set('Origin', APP_ORIGIN).set('Cookie', ownerA.cookie).send({}).expect(404);
+    await request(app).post(`/api/bookings/${bookingBId}/cancel`).set('Origin', APP_ORIGIN).set('Cookie', ownerA.cookie).send({ reason: 'Test cancellation' }).expect(404);
     await request(app).get(`/api/owner/bookings/${bookingBId}/proof`).set('Cookie', ownerA.cookie).expect(404);
     await request(app).post(`/api/owner/bookings/${bookingBId}/approve`).set('Origin', APP_ORIGIN).set('Cookie', ownerA.cookie).send({}).expect(404);
     await request(app).post(`/api/owner/bookings/${bookingBId}/reject`).set('Origin', APP_ORIGIN).set('Cookie', ownerA.cookie).send({ reason: 'nope' }).expect(404);
@@ -605,7 +611,7 @@ describe('Multi-Owner Venues migration safety, isolation, admin writes, disabled
     const adminRead = await request(app).get(`/api/bookings/${existingBookingId}`).set('Cookie', admin.cookie).expect(200);
     expect(adminRead.body.booking.id).toBe(existingBookingId);
     await request(app).post(`/api/owner/bookings/${existingBookingId}/approve`).set('Origin', APP_ORIGIN).set('Cookie', admin.cookie).send({}).expect(200);
-    await request(app).post(`/api/bookings/${existingBookingId}/cancel`).set('Origin', APP_ORIGIN).set('Cookie', admin.cookie).send({}).expect(200);
+    await request(app).post(`/api/bookings/${existingBookingId}/cancel`).set('Origin', APP_ORIGIN).set('Cookie', admin.cookie).send({ reason: 'Test cancellation' }).expect(200);
   });
 
   it('enforces max_pending_per_user per venue and allows identical court names across venues', async () => {

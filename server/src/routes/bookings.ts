@@ -5,6 +5,7 @@ import type { RuntimeConfig } from '../lib/env.js';
 import { MAX_PROOF_BYTES, type ProofStorage } from '../lib/storage.js';
 import { requireAuth } from '../modules/auth/guards.js';
 import { createBookingCreateLimiter } from '../modules/auth/rate-limit.js';
+import { getBookingHistory } from '../modules/bookings/audit.js';
 import {
   cancelBooking,
   createOnlineBooking,
@@ -14,6 +15,7 @@ import {
 import { BookingError } from '../modules/bookings/types.js';
 import {
   bookingIdParamSchema,
+  cancelBookingSchema,
   createBookingSchema,
   proofUploadFieldsSchema,
 } from '../modules/bookings/validation.js';
@@ -200,6 +202,33 @@ export function createBookingsRouter(deps: BookingsRouterDeps): Router {
     },
   );
 
+  router.get(
+    '/:id/history',
+    requireAuth(['BOOKER', 'OWNER', 'ADMIN'], authDeps),
+    async (req, res, next) => {
+      try {
+        const idParsed = bookingIdParamSchema.safeParse(req.params.id);
+        if (!idParsed.success) {
+          res.status(422).json({ error: 'Invalid booking ID.' });
+          return;
+        }
+
+        const data = await getBookingHistory(deps.pool, idParsed.data, {
+          id: req.authUser!.id,
+          role: req.authUser!.role,
+        });
+        res.setHeader('Cache-Control', 'no-store');
+        res.json(data);
+      } catch (err) {
+        if (err instanceof BookingError) {
+          res.status(err.statusCode).json({ error: err.message });
+          return;
+        }
+        next(err);
+      }
+    },
+  );
+
   router.post(
     '/:id/cancel',
     requireAuth(['BOOKER', 'OWNER', 'ADMIN'], authDeps),
@@ -211,10 +240,23 @@ export function createBookingsRouter(deps: BookingsRouterDeps): Router {
           return;
         }
 
-        const result = await cancelBooking(deps.pool, idParsed.data, {
-          id: req.authUser!.id,
-          role: req.authUser!.role,
-        });
+        const bodyParsed = cancelBookingSchema.safeParse(req.body ?? {});
+        if (!bodyParsed.success) {
+          res.status(422).json({
+            error: bodyParsed.error.issues[0]?.message ?? 'Cancellation reason is required.',
+          });
+          return;
+        }
+
+        const result = await cancelBooking(
+          deps.pool,
+          idParsed.data,
+          {
+            id: req.authUser!.id,
+            role: req.authUser!.role,
+          },
+          bodyParsed.data.reason,
+        );
         res.status(200).json(result);
       } catch (err) {
         if (err instanceof BookingError) {

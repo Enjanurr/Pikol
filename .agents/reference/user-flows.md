@@ -18,15 +18,16 @@ Failures:
 - Proof rejected: booking CANCELLED, reason shown, slot reopens.
 
 ## Booker: cancel
-1. My Bookings, choose an upcoming booking (or split-hour group), confirm.
+1. My Bookings or Booking Detail, choose an upcoming booking (or split-hour group), open the cancel modal, enter a short required reason (example placeholder shown), and confirm.
 2. PENDING: cancel anytime (whole group). CONFIRMED: only before the cutoff evaluated against the earliest block's start time (cancels whole group).
+3. All lifecycle actions (except internal proof views) appear in the **History** panel on `/bookings/:id` in the venue's timezone (showing `"No history recorded"` for pre-`0006` bookings).
 
 ## Owner
 Does not make online booker bookings (uses walk-ins or blocks). Manages **only their own venue** (1 venue per owner in MVP), own courts, own venue settings, and own venue's bookings, proofs, walk-ins, blocks, cancels, and no-shows. Ownership is always derived from the logged-in user; another owner's record returns `404`. Logs in to **Dashboard** (`/owner/dashboard`) by default (unless `?next=` is present) inside the Pickle Court portal shell (notification-free top bar, collapsible sidebar with `Dashboard`, `Bookings`, `My Venue`, `Courts`, `Payments`, `Settings`, and bottom `Logout`).
 - Dashboard: review today's bookings, pending payment reviews (oldest first), today's court occupancy, this month's booking value (own venue).
 - My Venue: view/edit own venue card (name, location, payment instructions, court count, rate range) and jump directly to `Edit`, `Courts`, `Availability`, or `Bookings` (no Add/Delete Venue).
-- Payments: review queue (own venue), open proof, approve or reject with reason.
-- Bookings: view and filter (own venue); cancel anytime; walk-in (may book the current hour); block; no-show after start + grace (per venue; frees the slot).
+- Payments: review queue (own venue), open proof (recorded in audit trail as proof viewed), review the **History** panel, approve or reject with reason.
+- Bookings: view and filter (own venue); cancel anytime with required reason; walk-in (may book the current hour); block; no-show after start + grace (per venue; frees the slot).
 - Courts: add, edit, rate, deactivate (own venue only; show future bookings first).
 - Settings: edit own venue's hours, timezone, currency, cutoffs, hold/review windows, and proof-required toggle.
 

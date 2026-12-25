@@ -8,6 +8,7 @@ import type { Express } from 'express';
 import type { Pool } from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { resetTestDatabase } from '../../helpers/reset-db.js';
 import { seedInitialAccounts, seedVenueAndCourts } from '../../../db/seed/index.js';
 import { createApp } from '../../../src/app.js';
 import { createPool } from '../../../src/lib/db.js';
@@ -205,8 +206,9 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
     );
 
     await pool.query(
-      'DROP TABLE IF EXISTS public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
+      'DROP TABLE IF EXISTS public.booking_audit_logs, public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
     );
+    await pool.query('DROP FUNCTION IF EXISTS public.prevent_booking_audit_logs_mutation()');
     const slice1Raw = await readFile(
       resolve(__dirname, '../../../db/migrations/0002_slice1_bookings.sql'),
       'utf8',
@@ -232,6 +234,12 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
     );
     await pool.query(splitHoursRaw.split('-- Down Migration')[0]);
 
+    const auditTrailRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0006_booking_audit_trail.sql'),
+      'utf8',
+    );
+    await pool.query(auditTrailRaw.split('-- Down Migration')[0]);
+
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     tomorrowDate = addDaysToDateString(
       getVenueLocalParts(nowRes.rows[0].db_now, 'Asia/Manila').date,
@@ -242,9 +250,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
   beforeEach(async () => {
     memStorage = createMemoryProofStorage();
     app = createApp({ pool, config, proofStorage: memStorage.storage, disableRateLimit: true });
-    await pool.query(
-      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.venues, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
-    );
+    await resetTestDatabase(pool);
     await seedInitialAccounts(pool, { DATABASE_URL: config.databaseUrl, ...SEED_ENV });
     await seedVenueAndCourts(pool);
   });
@@ -275,7 +281,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
     await request(app)
       .post(`/api/bookings/${bookingId}/cancel`)
       .set('Origin', APP_ORIGIN)
-      .send({})
+      .send({ reason: 'Test cancellation' })
       .expect(401);
 
     // BOOKER 403 on all owner review/proof endpoints
@@ -306,7 +312,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
       .post(`/api/bookings/${bookingId}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', bookerB.cookie)
-      .send({})
+      .send({ reason: 'Test cancellation' })
       .expect(404);
 
     // CSRF Origin checks on state-changing routes (missing, "null", foreign)
@@ -468,7 +474,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
         .post(`/api/bookings/${race2Id}/cancel`)
         .set('Origin', APP_ORIGIN)
         .set('Cookie', bookerA.cookie)
-        .send({}),
+        .send({ reason: 'Test cancellation' }),
     ]);
     const race2Row = await pool.query<{ status: string }>(
       `SELECT status FROM public.bookings WHERE id = $1`,
@@ -541,7 +547,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
       .post(`/api/bookings/${bookingId1}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', bookerA.cookie)
-      .send({})
+      .send({ reason: 'Schedule changed' })
       .expect(200);
     expect(okCancel.body.booking.status).toBe('CANCELLED');
 
@@ -550,7 +556,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
       .post(`/api/bookings/${bookingId1}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', bookerA.cookie)
-      .send({})
+      .send({ reason: 'Retry cancel' })
       .expect(409);
 
     // Rebook & approve; set cutoff just past now -> BOOKER gets 422, OWNER succeeds 200
@@ -577,7 +583,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
       .post(`/api/bookings/${bookingId2}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', bookerB.cookie)
-      .send({})
+      .send({ reason: 'Test cancellation' })
       .expect(422);
 
     // BOOKER can still cancel active PENDING even inside cutoff
@@ -586,7 +592,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
       .post(`/api/bookings/${pendingInsideCutoff}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', bookerA.cookie)
-      .send({})
+      .send({ reason: 'Test cancellation' })
       .expect(200);
 
     // OWNER can cancel CONFIRMED inside cutoff
@@ -594,7 +600,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
       .post(`/api/bookings/${bookingId2}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', owner.cookie)
-      .send({})
+      .send({ reason: 'Player requested cancel' })
       .expect(200);
 
     // Un-swept overdue PENDING (raw DB status still 'PENDING') -> cancel returns 409
@@ -611,7 +617,7 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
       .post(`/api/bookings/${overduePendingId}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', bookerA.cookie)
-      .send({})
+      .send({ reason: 'Test cancellation' })
       .expect(409);
 
     // Un-swept ended CONFIRMED (raw DB status still 'CONFIRMED') -> cancel returns 409 for both BOOKER and OWNER
@@ -628,13 +634,13 @@ describe('Slice 4 Payment Review, Proof Streaming & Cancellation (real PostgreSQ
       .post(`/api/bookings/${endedConfirmedId}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', bookerA.cookie)
-      .send({})
+      .send({ reason: 'Test cancellation' })
       .expect(409);
     await request(app)
       .post(`/api/bookings/${endedConfirmedId}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', owner.cookie)
-      .send({})
+      .send({ reason: 'Test cancellation' })
       .expect(409);
   });
 

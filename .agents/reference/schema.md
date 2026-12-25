@@ -33,8 +33,16 @@
 - created_by (nullable FK -> users.id; required for WALK_IN and BLOCK)
 - created_at, updated_at, cancelled_at, cancelled_by (nullable FK -> users.id)
 
+**booking_audit_logs** (append-only, `0006_booking_audit_trail.sql`)
+- id (UUID PK), created_at (TIMESTAMPTZ UTC), booking_id (FK -> bookings.id ON DELETE RESTRICT), booking_group_id (nullable UUID), venue_id (FK -> venues.id ON DELETE RESTRICT), actor_user_id (nullable FK -> users.id ON DELETE RESTRICT), actor_role (BOOKER | OWNER | ADMIN | SYSTEM), action (CREATED | PROOF_UPLOADED | APPROVED | REJECTED | EXPIRED | CANCELLED | NO_SHOW | COMPLETED | PROOF_VIEWED), from_status (nullable iff CREATED), to_status (required), reason (nullable text, <= 500 chars; required non-empty for REJECTED and CANCELLED)
+- Check constraints: `actor_role = 'SYSTEM'` iff `actor_user_id IS NULL`; `action = 'CREATED'` iff `from_status IS NULL`; `REJECTED`/`CANCELLED` require non-blank `reason`.
+- Immutability: `BEFORE UPDATE OR DELETE` row trigger (`booking_audit_logs_no_update_delete`) and `BEFORE TRUNCATE` statement trigger (`booking_audit_logs_no_truncate`) raise PostgreSQL `42501` (`insufficient_privilege`); `UPDATE`, `DELETE`, and `TRUNCATE` are revoked from `PUBLIC`.
+- Stores zero proof images, `proof_file_key`, payment references, emails, phone numbers, guest names, tokens, or secrets. Existing bookings are not backfilled.
+- Indexes: `(booking_id, created_at ASC, id ASC)`, partial `(booking_group_id, created_at ASC, id ASC) WHERE booking_group_id IS NOT NULL`, `(venue_id, created_at DESC)`.
+- RLS enabled with 0 public policies (`anon` and `authenticated` revoked conditionally).
+
 ## Relationships
-- user 1:N refresh_tokens; user 1:1 venue (MVP); venue 1:1 venue_settings; venue 1:N courts; court 1:N bookings; user 1:N bookings (user_id, created_by, cancelled_by)
+- user 1:N refresh_tokens; user 1:1 venue (MVP); venue 1:1 venue_settings; venue 1:N courts; court 1:N bookings; booking 1:N booking_audit_logs; venue 1:N booking_audit_logs; user 1:N bookings (user_id, created_by, cancelled_by)
 - Foreign keys restrict deletion.
 
 ## Design Note
@@ -47,7 +55,7 @@ Blocks live in bookings (kind = BLOCK) instead of a blocked_slots table, so one 
 4. ONLINE kind requires user_id; WALK_IN requires guest_name and created_by; BLOCK requires note, created_by, and zero price.
 5. total_price >= 0.
 6. Indexes: (court_id, start_at), (user_id, start_at), expires_at for PENDING, partial (booking_group_id, start_at) WHERE booking_group_id IS NOT NULL, partial unique (user_id, idempotency_key) WHERE user_id IS NOT NULL AND idempotency_key IS NOT NULL, refresh_tokens(user_id, family_id).
-7. Public Data API lockdown: enable RLS with no public policies on every app table (`users`, `refresh_tokens`, `venues`, `courts`, `venue_settings`, `bookings`) in SQL migrations, blocking public Supabase Data API access regardless of project defaults. Express connects with a privileged server-side Postgres role (bypassing RLS), while enabling RLS with no public policies (and conditionally revoking `anon`/`authenticated` table grants inside `IF EXISTS (SELECT 1 FROM pg_roles ...)` so migrations run cleanly on both Supabase and plain PostgreSQL test DBs) blocks all Supabase Data API access; tests verify `pg_class.relrowsecurity = true`, zero rows in `pg_policies`, and access denial for a non-bypass role.
+7. Public Data API lockdown: enable RLS with no public policies on every app table (`users`, `refresh_tokens`, `venues`, `courts`, `venue_settings`, `bookings`, `booking_audit_logs`) in SQL migrations, blocking public Supabase Data API access regardless of project defaults. Express connects with a privileged server-side Postgres role (bypassing RLS), while enabling RLS with no public policies (and conditionally revoking `anon`/`authenticated` table grants inside `IF EXISTS (SELECT 1 FROM pg_roles ...)` so migrations run cleanly on both Supabase and plain PostgreSQL test DBs) blocks all Supabase Data API access; tests verify `pg_class.relrowsecurity = true`, zero rows in `pg_policies`, and access denial for a non-bypass role.
 
 ## Hold Expiry
 The constraint cannot depend on the current time, so an expired PENDING row still blocks until its status changes.

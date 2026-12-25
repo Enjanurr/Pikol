@@ -87,3 +87,14 @@
   - Idempotency key replays identical block sets (`200`) and rejects mismatches (`422`).
   - Proof upload, approve, reject, expiry, and `BOOKER` cancel (earliest-block cutoff) apply to the whole group; once `CONFIRMED`, `OWNER`/`ADMIN` cancel, no-show, and `COMPLETED` act per row.
   - Guest `401`, `BOOKER` `403`, other owner `404`, and UTC-midnight timezone edge pass on real `pickle_test` PostgreSQL.
+
+## Booking & Payment Audit Trail (`.agents/plans/audit-trail.md` — Step (a))
+- Goal: Append-only `public.booking_audit_logs` (`0006_booking_audit_trail.sql`) recording every booking/payment status transition, system expiry/auto-complete, and staff proof view in the same transaction, with DB-level immutability triggers (`42501`), RLS enabled with 0 policies, required cancellation reason for all roles, `GET /api/bookings/:id/history`, and a reusable **History** panel on `/bookings/:id` and `/owner/payments`.
+- Depends on: Split-Hour Booking.
+- Done when:
+  - Every action (`CREATED`, `PROOF_UPLOADED`, `APPROVED`, `REJECTED`, `EXPIRED`, `CANCELLED`, `NO_SHOW`, `COMPLETED`, `PROOF_VIEWED`) writes exactly 1 entry per affected row (split-hour groups write 1 per block).
+  - Failed/rolled-back actions and idempotency replays write zero entries; sweep expiry/completion record `actor_role = 'SYSTEM'` and `actor_user_id = NULL`.
+  - `UPDATE`, `DELETE`, and `TRUNCATE` fail with `42501`; RLS enabled with 0 policies; test resets use a privileged setup transaction without weakening guards.
+  - Role matrix on `GET /api/bookings/:id/history`: guest `401`, other booker/owner `404`, booker sees own history without `PROOF_VIEWED`, admin sees all; zero PII, `proof_file_key`, `actor_user_id`, or secrets in responses.
+  - Pre-`0006` bookings show `"No history recorded"` (no backfill).
+  - Full `pickle_test` suite passes (`18/18` files, `95/95` tests), with `0006` held off dev `postgres` until `DATABASE_URL` points at a clean core DB.

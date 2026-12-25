@@ -8,6 +8,7 @@ import type { Express } from 'express';
 import type { Pool } from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { resetTestDatabase } from '../../helpers/reset-db.js';
 import { seedDemoOwnersAndVenues } from '../../../db/seed/index.js';
 import { createApp } from '../../../src/app.js';
 import { createPool } from '../../../src/lib/db.js';
@@ -162,13 +163,15 @@ describe('Split-hour bookings (real PostgreSQL, zero mocks)', () => {
     );
 
     await pool.query(
-      'DROP TABLE IF EXISTS public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
+      'DROP TABLE IF EXISTS public.booking_audit_logs, public.bookings, public.courts, public.venue_settings, public.venues CASCADE',
     );
+    await pool.query('DROP FUNCTION IF EXISTS public.prevent_booking_audit_logs_mutation()');
     for (const mig of [
       '0002_slice1_bookings.sql',
       '0003_court_owner_scoping.sql',
       '0004_multi_owner_venues.sql',
       '0005_split_hour_bookings.sql',
+      '0006_booking_audit_trail.sql',
     ]) {
       const sql = (await readFile(resolve(__dirname, `../../../db/migrations/${mig}`), 'utf8')).split(
         '-- Down Migration',
@@ -186,9 +189,7 @@ describe('Split-hour bookings (real PostgreSQL, zero mocks)', () => {
   beforeEach(async () => {
     memStorage = createMemoryProofStorage();
     app = createApp({ pool, config, proofStorage: memStorage.storage, disableRateLimit: true });
-    await pool.query(
-      'TRUNCATE TABLE public.bookings, public.courts, public.venue_settings, public.venues, public.refresh_tokens, public.users RESTART IDENTITY CASCADE',
-    );
+    await resetTestDatabase(pool);
     await seedDemoOwnersAndVenues(pool, { DATABASE_URL: config.databaseUrl, ...SEED_ENV });
   });
 
@@ -614,7 +615,7 @@ describe('Split-hour bookings (real PostgreSQL, zero mocks)', () => {
       .post(`/api/bookings/${g1[0].id}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', owner1Cookie)
-      .send({})
+      .send({ reason: 'Court maintenance' })
       .expect(200);
     expect(await slotStateAt(venues[0].id, court.id, day2, 6)).toBe('open');
     expect(await slotStateAt(venues[0].id, court.id, day2, 10)).toBe('booked');
@@ -642,7 +643,7 @@ describe('Split-hour bookings (real PostgreSQL, zero mocks)', () => {
       .post(`/api/bookings/${g3[0].id}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', bookerA.cookie)
-      .send({})
+      .send({ reason: 'Plans changed' })
       .expect(200);
     expect(await slotStateAt(venues[0].id, court.id, day2, 18)).toBe('open');
     expect(await slotStateAt(venues[0].id, court.id, day2, 20)).toBe('open');
@@ -661,7 +662,7 @@ describe('Split-hour bookings (real PostgreSQL, zero mocks)', () => {
       .post(`/api/bookings/${g4[1].id}/cancel`)
       .set('Origin', APP_ORIGIN)
       .set('Cookie', bookerA.cookie)
-      .send({})
+      .send({ reason: 'Plans changed' })
       .expect(422);
     expect(await slotStateAt(venues[0].id, court.id, day2, 18)).toBe('booked');
     expect(await slotStateAt(venues[0].id, court.id, day2, 20)).toBe('booked');

@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Pool } from 'pg';
+import { runBookingMaintenanceSweep } from '../bookings/service.js';
 
 export interface SweepResult {
   expiredCount: number;
@@ -17,20 +18,5 @@ export function verifySweepSecret(
 }
 
 export async function runSweep(pool: Pool): Promise<SweepResult> {
-  const expiredRes = await pool.query(
-    `UPDATE public.bookings
-     SET status = 'EXPIRED', updated_at = now()
-     WHERE status = 'PENDING' AND expires_at <= now()`,
-  );
-
-  const completedRes = await pool.query(
-    `UPDATE public.bookings
-     SET status = 'COMPLETED', updated_at = now()
-     WHERE status = 'CONFIRMED' AND end_at <= now()`,
-  );
-
-  return {
-    expiredCount: expiredRes.rowCount ?? 0,
-    completedCount: completedRes.rowCount ?? 0,
-  };
+  return await runBookingMaintenanceSweep(pool);
 }

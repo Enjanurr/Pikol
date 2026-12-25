@@ -16,6 +16,7 @@ Online court booking for multi-owner pickleball venues (1 venue per owner in MVP
 - Open hours on one court and one date in a single booking session (non-consecutive split hours allowed; adjacent hours merge into blocks; total hours across blocks up to `max_hours_per_booking`, default 4).
 - Flat hourly rate per court.
 - Manual payment: proof upload + owner/admin approve/reject.
+- Append-only booking and payment audit trail (`CREATED`, `PROOF_UPLOADED`, `APPROVED`, `REJECTED`, `EXPIRED`, `CANCELLED` with required reason for all roles, `NO_SHOW`, `COMPLETED`, and staff `PROOF_VIEWED`), visible as a History panel on booking detail and owner payment review (with proof-view entries hidden from bookers and zero PII/secrets stored).
 - Walk-ins, maintenance blocks, no-show marking.
 - Admin management of owner accounts (create, disable, and re-enable).
 - Owner/Admin dashboard: today's bookings, pending payment reviews (oldest first), today's court occupancy, this month's booking value (labeled "Booking value", not revenue), today's schedule, and quick actions.

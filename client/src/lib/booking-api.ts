@@ -207,10 +207,56 @@ export async function uploadBookingProof(
   return data;
 }
 
-export async function cancelBooking(bookingId: string): Promise<BookingDetailResponse> {
+export type AuditActorRole = 'BOOKER' | 'OWNER' | 'ADMIN' | 'SYSTEM';
+
+export type BookingAuditAction =
+  | 'CREATED'
+  | 'PROOF_UPLOADED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'EXPIRED'
+  | 'CANCELLED'
+  | 'NO_SHOW'
+  | 'COMPLETED'
+  | 'PROOF_VIEWED';
+
+export interface BookingAuditEntry {
+  id: string;
+  created_at: string;
+  booking_id: string;
+  booking_group_id: string | null;
+  venue_id: string;
+  actor_role: AuditActorRole;
+  action: BookingAuditAction;
+  from_status: BookingStatus | null;
+  to_status: BookingStatus;
+  reason: string | null;
+}
+
+export interface BookingHistoryResponse {
+  booking_id: string;
+  booking_group_id: string | null;
+  timezone: string;
+  entries: BookingAuditEntry[];
+}
+
+export async function fetchBookingHistory(bookingId: string): Promise<BookingHistoryResponse> {
+  const res = await apiFetch(`/api/bookings/${encodeURIComponent(bookingId)}/history`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readError(res, 'Failed to load booking history.'));
+  }
+  return (await res.json()) as BookingHistoryResponse;
+}
+
+export async function cancelBooking(
+  bookingId: string,
+  reason: string,
+): Promise<BookingDetailResponse> {
   const res = await apiFetch(`/api/bookings/${encodeURIComponent(bookingId)}/cancel`, {
     method: 'POST',
-    body: JSON.stringify({}),
+    body: JSON.stringify({ reason }),
   });
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res, 'Failed to cancel booking.'));
