@@ -11,6 +11,7 @@ export type BookingStatus =
 
 export interface SafeBookingView {
   id: string;
+  booking_group_id: string | null;
   venue_id: string;
   venue_name: string;
   venue_location: string;
@@ -50,6 +51,10 @@ export interface OwnerBookingView extends SafeBookingView {
 
 export interface BookingDetailResponse {
   booking: SafeBookingView;
+  bookings?: SafeBookingView[];
+  booking_group_id?: string | null;
+  group_total_price?: number;
+  group_total_hours?: number;
   timezone: string;
   currency: string;
   cancel_cutoff_hours: number;
@@ -135,10 +140,16 @@ export function subscribeAvailabilityChanges(listener: () => void): () => void {
   };
 }
 
-export async function createBooking(payload: {
-  court_id: string;
+export interface BookingBlockPayload {
   start_at: string;
   end_at: string;
+}
+
+export async function createBooking(payload: {
+  court_id: string;
+  start_at?: string;
+  end_at?: string;
+  blocks?: BookingBlockPayload[];
   idempotency_key: string;
 }): Promise<CreateBookingResponse> {
   const res = await apiFetch('/api/bookings', {
@@ -173,7 +184,7 @@ export async function uploadBookingProof(
   bookingId: string,
   file: File,
   paymentReference?: string,
-): Promise<{ booking: SafeBookingView; server_now: string }> {
+): Promise<{ booking: SafeBookingView; bookings?: SafeBookingView[]; server_now: string }> {
   const form = new FormData();
   form.append('proof', file);
   if (paymentReference && paymentReference.trim().length > 0) {
@@ -187,7 +198,11 @@ export async function uploadBookingProof(
   if (!res.ok) {
     throw new ApiError(res.status, await readError(res, 'Failed to upload payment proof.'));
   }
-  const data = (await res.json()) as { booking: SafeBookingView; server_now: string };
+  const data = (await res.json()) as {
+    booking: SafeBookingView;
+    bookings?: SafeBookingView[];
+    server_now: string;
+  };
   notifyAvailabilityChanged();
   return data;
 }
@@ -373,6 +388,136 @@ export function venueDateHourToIso(dateStr: string, hour: number, timeZone: stri
   const adjustedMs = guessUtcMs - firstOffsetMin * 60_000;
   const secondOffsetMin = getTzOffsetMinutes(timeZone, new Date(adjustedMs));
   return new Date(guessUtcMs - secondOffsetMin * 60_000).toISOString();
+}
+
+export interface MergedSlotRange {
+  startHour: number;
+  endHour: number;
+  startAt: string;
+  endAt: string;
+  hours: number;
+  label: string;
+}
+
+export function mergeSlotIndices(
+  indices: ReadonlyArray<number>,
+  slots: ReadonlyArray<{ hour: number; startAt: string; endAt: string }>,
+): MergedSlotRange[] {
+  const sorted = Array.from(new Set(indices))
+    .filter((idx) => idx >= 0 && idx < slots.length)
+    .sort((a, b) => a - b);
+  const ranges: MergedSlotRange[] = [];
+  for (const idx of sorted) {
+    const slot = slots[idx];
+    const prev = ranges[ranges.length - 1];
+    if (prev && slot.hour === prev.endHour) {
+      prev.endHour = slot.hour + 1;
+      prev.endAt = slot.endAt;
+      prev.hours += 1;
+      prev.label = `${String(prev.startHour).padStart(2, '0')}:00–${String(prev.endHour).padStart(2, '0')}:00`;
+    } else {
+      ranges.push({
+        startHour: slot.hour,
+        endHour: slot.hour + 1,
+        startAt: slot.startAt,
+        endAt: slot.endAt,
+        hours: 1,
+        label: `${String(slot.hour).padStart(2, '0')}:00–${String(slot.hour + 1).padStart(2, '0')}:00`,
+      });
+    }
+  }
+  return ranges;
+}
+
+export function formatBlockTimesOnly(
+  blocks: ReadonlyArray<{ start_at: string; end_at: string }>,
+  timeZone: string,
+): string {
+  const sorted = [...blocks].sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at));
+  const timeFmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  return sorted
+    .map((b) => {
+      const s = new Date(b.start_at);
+      const e = new Date(b.end_at);
+      return `${timeFmt.format(s)}–${timeFmt.format(e)}`;
+    })
+    .join(', ');
+}
+
+export function formatMergedRanges(
+  blocks: ReadonlyArray<{ start_at: string; end_at: string }>,
+  timeZone: string,
+): string {
+  if (blocks.length === 0) return '';
+  if (blocks.length === 1) {
+    return formatVenueRange(blocks[0].start_at, blocks[0].end_at, timeZone);
+  }
+  const sorted = [...blocks].sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at));
+  const dateFmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+  return `${dateFmt.format(new Date(sorted[0].start_at))} · ${formatBlockTimesOnly(sorted, timeZone)} (${timeZone})`;
+}
+
+export interface GroupedBookings<T extends SafeBookingView> {
+  key: string;
+  groupId: string | null;
+  primary: T;
+  items: T[];
+  totalPrice: number;
+  totalHours: number;
+}
+
+export function groupBookingsByGroupId<T extends SafeBookingView>(
+  rows: ReadonlyArray<T>,
+): GroupedBookings<T>[] {
+  const result: GroupedBookings<T>[] = [];
+  const byGroup = new Map<string, GroupedBookings<T>>();
+
+  for (const row of rows) {
+    const hours = Math.max(0, (Date.parse(row.end_at) - Date.parse(row.start_at)) / 3_600_000);
+    if (!row.booking_group_id) {
+      result.push({
+        key: row.id,
+        groupId: null,
+        primary: row,
+        items: [row],
+        totalPrice: row.total_price,
+        totalHours: hours,
+      });
+      continue;
+    }
+
+    const existing = byGroup.get(row.booking_group_id);
+    if (existing) {
+      existing.items.push(row);
+      existing.totalPrice += row.total_price;
+      existing.totalHours += hours;
+      existing.items.sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at));
+      existing.primary = existing.items[0];
+    } else {
+      const entry: GroupedBookings<T> = {
+        key: row.booking_group_id,
+        groupId: row.booking_group_id,
+        primary: row,
+        items: [row],
+        totalPrice: row.total_price,
+        totalHours: hours,
+      };
+      byGroup.set(row.booking_group_id, entry);
+      result.push(entry);
+    }
+  }
+
+  return result;
 }
 
 export function formatVenueRange(

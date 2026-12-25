@@ -79,6 +79,10 @@ export function createBookingsRouter(deps: BookingsRouterDeps): Router {
             courtId: parsed.data.court_id,
             startAt: parsed.data.start_at,
             endAt: parsed.data.end_at,
+            blocks: parsed.data.blocks?.map((b) => ({
+              startAt: b.start_at,
+              endAt: b.end_at,
+            })),
             idempotencyKey: parsed.data.idempotency_key,
           },
         );
@@ -90,9 +94,14 @@ export function createBookingsRouter(deps: BookingsRouterDeps): Router {
 
         res.status(result.replayed ? 200 : 201).json({
           booking: detail.booking,
+          bookings: detail.bookings,
+          booking_group_id: detail.booking_group_id,
+          group_total_price: detail.group_total_price,
+          group_total_hours: detail.group_total_hours,
           replayed: result.replayed,
           timezone: detail.timezone,
           currency: detail.currency,
+          cancel_cutoff_hours: detail.cancel_cutoff_hours,
           server_now: detail.server_now,
         });
       } catch (err) {

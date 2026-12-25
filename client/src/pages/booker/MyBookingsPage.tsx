@@ -6,7 +6,9 @@ import { ApiError } from '../../lib/api-client';
 import {
   cancelBooking,
   fetchMyBookings,
-  formatVenueRange,
+  formatMergedRanges,
+  groupBookingsByGroupId,
+  type GroupedBookings,
   type MyBookingsResponse,
   type SafeBookingView,
 } from '../../lib/booking-api';
@@ -69,55 +71,65 @@ export function MyBookingsPage() {
   };
 
   const serverNowMs = data ? Date.parse(data.server_now) : Date.now();
-  const upcoming = data ? data.bookings.filter((b) => isUpcoming(b, serverNowMs)) : [];
-  const past = data ? data.bookings.filter((b) => !isUpcoming(b, serverNowMs)) : [];
+  const groupedAll = data ? groupBookingsByGroupId(data.bookings) : [];
+  const upcoming = groupedAll.filter((g) => g.items.some((b) => isUpcoming(b, serverNowMs)));
+  const past = groupedAll.filter((g) => !g.items.some((b) => isUpcoming(b, serverNowMs)));
 
-  const renderActions = (booking: SafeBookingView) => (
-    <div className="flex flex-wrap gap-2">
-      <Link
-        className={booking.status === 'PENDING' && !booking.proof_submitted ? BTN_PRIMARY : BTN_SECONDARY}
-        to={`/bookings/${booking.id}`}
-      >
-        {booking.status === 'PENDING' && !booking.proof_submitted ? 'Upload proof' : 'View details'}
-      </Link>
-      {booking.can_cancel &&
-        (confirmCancelId === booking.id ? (
-          <>
+  const renderActions = (group: GroupedBookings<SafeBookingView>) => {
+    const booking = group.primary;
+    const anyPendingUnproofed = group.items.some(
+      (item) => item.status === 'PENDING' && !item.proof_submitted,
+    );
+    const canCancelGroup = booking.can_cancel;
+
+    return (
+      <div className="flex flex-wrap gap-2">
+        <Link className={anyPendingUnproofed ? BTN_PRIMARY : BTN_SECONDARY} to={`/bookings/${booking.id}`}>
+          {anyPendingUnproofed ? 'Upload proof' : 'View details'}
+        </Link>
+        {canCancelGroup &&
+          (confirmCancelId === booking.id ? (
+            <>
+              <button
+                type="button"
+                className={BTN_DANGER}
+                disabled={cancellingId === booking.id}
+                onClick={() => void handleConfirmCancel(booking.id)}
+              >
+                {cancellingId === booking.id ? 'Cancelling...' : 'Confirm cancel'}
+              </button>
+              <button
+                type="button"
+                className={BTN_SECONDARY}
+                disabled={cancellingId === booking.id}
+                onClick={() => setConfirmCancelId(null)}
+              >
+                Keep
+              </button>
+            </>
+          ) : (
             <button
               type="button"
               className={BTN_DANGER}
-              disabled={cancellingId === booking.id}
-              onClick={() => void handleConfirmCancel(booking.id)}
+              onClick={() => {
+                setActionError(null);
+                setActionNotice(null);
+                setConfirmCancelId(booking.id);
+              }}
             >
-              {cancellingId === booking.id ? 'Cancelling...' : 'Confirm cancel'}
+              Cancel
             </button>
-            <button
-              type="button"
-              className={BTN_SECONDARY}
-              disabled={cancellingId === booking.id}
-              onClick={() => setConfirmCancelId(null)}
-            >
-              Keep
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            className={BTN_DANGER}
-            onClick={() => {
-              setActionError(null);
-              setActionNotice(null);
-              setConfirmCancelId(booking.id);
-            }}
-          >
-            Cancel
-          </button>
-        ))}
-    </div>
-  );
+          ))}
+      </div>
+    );
+  };
 
-  const renderSection = (rows: SafeBookingView[], emptyText: string, showBrowseCta: boolean) => {
-    if (rows.length === 0) {
+  const renderSection = (
+    groups: GroupedBookings<SafeBookingView>[],
+    emptyText: string,
+    showBrowseCta: boolean,
+  ) => {
+    if (groups.length === 0) {
       return (
         <div className="rounded-lg border border-dashed border-border-strong bg-surface-subtle p-6 text-center">
           <p className="m-0 text-sm text-ink-muted">{emptyText}</p>
@@ -135,36 +147,45 @@ export function MyBookingsPage() {
     return (
       <>
         <div className="space-y-3 md:hidden">
-          {rows.map((booking) => (
-            <article
-              key={booking.id}
-              className="rounded-xl border border-border bg-surface-subtle/50 p-4 space-y-3"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="font-display text-base font-bold text-ink">
-                    {booking.court_name}
+          {groups.map((group) => {
+            const booking = group.primary;
+            const isSplit = group.items.length > 1;
+            return (
+              <article
+                key={group.key}
+                className="rounded-xl border border-border bg-surface-subtle/50 p-4 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-display text-base font-bold text-ink">
+                      {booking.court_name}
+                    </div>
+                    <div className="mt-0.5 text-xs text-ink-muted">
+                      {booking.venue_name}
+                      {isSplit ? ` · Split (${group.items.length} blocks)` : ''}
+                    </div>
                   </div>
-                  <div className="mt-0.5 text-xs text-ink-muted">{booking.venue_name}</div>
+                  <StatusBadge status={booking.status} />
                 </div>
-                <StatusBadge status={booking.status} />
-              </div>
 
-              <div className="space-y-1 text-sm">
-                <div className="text-ink-secondary tabular-nums">
-                  {formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}
+                <div className="space-y-1 text-sm">
+                  <div className="text-ink-secondary tabular-nums">
+                    {formatMergedRanges(group.items, data!.timezone)}
+                  </div>
+                  <div className="font-semibold text-ink tabular-nums">
+                    {data!.currency} {group.totalPrice}
+                  </div>
+                  {booking.status === 'CANCELLED' && booking.rejection_reason && (
+                    <p className="m-0 text-xs text-[#7a1914]">
+                      Rejected: {booking.rejection_reason}
+                    </p>
+                  )}
                 </div>
-                <div className="font-semibold text-ink tabular-nums">
-                  {data!.currency} {booking.total_price}
-                </div>
-                {booking.status === 'CANCELLED' && booking.rejection_reason && (
-                  <p className="m-0 text-xs text-[#7a1914]">Rejected: {booking.rejection_reason}</p>
-                )}
-              </div>
 
-              {renderActions(booking)}
-            </article>
-          ))}
+                {renderActions(group)}
+              </article>
+            );
+          })}
         </div>
 
         <div className="hidden overflow-x-auto rounded-lg border border-border md:block">
@@ -189,31 +210,38 @@ export function MyBookingsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border/80">
-              {rows.map((booking) => (
-                <tr key={booking.id} className="hover:bg-surface-subtle/50">
-                  <td className="px-4 py-3.5 font-medium text-ink">
-                    <div>{booking.court_name}</div>
-                    <div className="text-xs font-normal text-ink-muted">{booking.venue_name}</div>
-                  </td>
-                  <td className="px-4 py-3.5 text-ink-secondary tabular-nums whitespace-nowrap">
-                    {formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}
-                  </td>
-                  <td className="px-4 py-3.5 font-semibold text-ink tabular-nums whitespace-nowrap">
-                    {data!.currency} {booking.total_price}
-                  </td>
-                  <td className="px-4 py-3.5">
-                    <StatusBadge status={booking.status} />
-                    {booking.status === 'CANCELLED' && booking.rejection_reason && (
-                      <div className="mt-1 max-w-[220px] text-xs text-[#7a1914]">
-                        Rejected: {booking.rejection_reason}
+              {groups.map((group) => {
+                const booking = group.primary;
+                const isSplit = group.items.length > 1;
+                return (
+                  <tr key={group.key} className="hover:bg-surface-subtle/50">
+                    <td className="px-4 py-3.5 font-medium text-ink">
+                      <div>{booking.court_name}</div>
+                      <div className="text-xs font-normal text-ink-muted">
+                        {booking.venue_name}
+                        {isSplit ? ` · Split (${group.items.length} blocks)` : ''}
                       </div>
-                    )}
-                  </td>
-                  <td className="px-4 py-3.5">
-                    <div className="flex justify-end">{renderActions(booking)}</div>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="px-4 py-3.5 text-ink-secondary tabular-nums whitespace-nowrap">
+                      {formatMergedRanges(group.items, data!.timezone)}
+                    </td>
+                    <td className="px-4 py-3.5 font-semibold text-ink tabular-nums whitespace-nowrap">
+                      {data!.currency} {group.totalPrice}
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <StatusBadge status={booking.status} />
+                      {booking.status === 'CANCELLED' && booking.rejection_reason && (
+                        <div className="mt-1 max-w-[220px] text-xs text-[#7a1914]">
+                          Rejected: {booking.rejection_reason}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="flex justify-end">{renderActions(group)}</div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

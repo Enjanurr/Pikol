@@ -5,11 +5,11 @@
 2. Select a slot, get sent to login or register (creates BOOKER), return to the same selection.
 
 ## Booker: book
-1. Pick consecutive slots on one court.
-2. Review time and server-calculated price, then confirm.
-3. Proof off: CONFIRMED. Proof on: PENDING with 15-min countdown.
-4. Follow the venue's `payment_instructions`, pick a JPEG/PNG/WebP proof image (max 5 MB), review the preview, and confirm upload (allowed once; second upload returns 409), see "awaiting review" (bookers see booking status only, never proof files).
-5. Owner or Admin approves: CONFIRMED.
+1. Pick any open, non-past hours on one court and one date (non-consecutive split hours allowed). Adjacent hours merge into blocks in the summary bar (`06:00–08:00, 10:00–12:00`). Clicking another court prompts to switch and clear the current selection.
+2. Review merged ranges, total hours, and server-calculated total price, then confirm (disabled if total hours exceed `max_hours_per_booking` or any block is taken).
+3. Proof off: CONFIRMED. Proof on: PENDING with 15-min countdown (one hold per group).
+4. Follow the venue's `payment_instructions`, pick a JPEG/PNG/WebP proof image (max 5 MB), review the preview, and confirm upload (one upload per group, allowed once; second upload returns 409; review window capped at earliest block start), see "awaiting review" (bookers see booking status only, never proof files).
+5. Owner or Admin approves or rejects the whole group (`CONFIRMED` shows `Reserved`, `CANCELLED` reopens all blocks to `Open`).
 
 Failures:
 - Slot just taken: message, refresh grid.
@@ -18,8 +18,8 @@ Failures:
 - Proof rejected: booking CANCELLED, reason shown, slot reopens.
 
 ## Booker: cancel
-1. My Bookings, choose an upcoming booking, confirm.
-2. PENDING: cancel anytime. CONFIRMED: only before the cutoff.
+1. My Bookings, choose an upcoming booking (or split-hour group), confirm.
+2. PENDING: cancel anytime (whole group). CONFIRMED: only before the cutoff evaluated against the earliest block's start time (cancels whole group).
 
 ## Owner
 Does not make online booker bookings (uses walk-ins or blocks). Manages **only their own venue** (1 venue per owner in MVP), own courts, own venue settings, and own venue's bookings, proofs, walk-ins, blocks, cancels, and no-shows. Ownership is always derived from the logged-in user; another owner's record returns `404`. Logs in to **Dashboard** (`/owner/dashboard`) by default (unless `?next=` is present) inside the Pickle Court portal shell (notification-free top bar, collapsible sidebar with `Dashboard`, `Bookings`, `My Venue`, `Courts`, `Payments`, `Settings`, and bottom `Logout`).

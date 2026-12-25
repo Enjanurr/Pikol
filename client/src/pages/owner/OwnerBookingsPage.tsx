@@ -346,6 +346,27 @@ export function OwnerBookingsPage() {
   };
 
   const bookings = data?.bookings ?? [];
+  const groupTotals = new Map<string, { count: number; totalPrice: number }>();
+  for (const b of bookings) {
+    if (!b.booking_group_id) continue;
+    const prev = groupTotals.get(b.booking_group_id) ?? { count: 0, totalPrice: 0 };
+    groupTotals.set(b.booking_group_id, {
+      count: prev.count + 1,
+      totalPrice: prev.totalPrice + b.total_price,
+    });
+  }
+  const renderGroupTag = (booking: OwnerBookingView) => {
+    if (!booking.booking_group_id) return null;
+    const info = groupTotals.get(booking.booking_group_id);
+    return (
+      <div className="mt-0.5 text-xs font-medium text-brand">
+        Split group {booking.booking_group_id.slice(0, 6)}
+        {info && info.count > 1 && data
+          ? ` (${info.count} blocks · ${data.currency} ${info.totalPrice})`
+          : ''}
+      </div>
+    );
+  };
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
 
   return (
@@ -553,6 +574,7 @@ export function OwnerBookingsPage() {
                       <div className="font-display text-base font-bold text-ink">
                         {booking.court_name}
                       </div>
+                      {renderGroupTag(booking)}
                       {isAdmin && (
                         <div className="text-xs text-ink-muted">{booking.venue_name}</div>
                       )}
@@ -614,7 +636,8 @@ export function OwnerBookingsPage() {
                   {bookings.map((booking) => (
                     <tr key={booking.id} className="hover:bg-surface-subtle/50">
                       <td className="px-4 py-3.5 font-medium text-ink whitespace-nowrap">
-                        {booking.court_name}
+                        <div>{booking.court_name}</div>
+                        {renderGroupTag(booking)}
                       </td>
                       {isAdmin && (
                         <td className="px-4 py-3.5 text-ink-secondary whitespace-nowrap">

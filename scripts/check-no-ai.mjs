@@ -31,6 +31,8 @@ const BENIGN_LINE_ALLOWLIST = [
   { file: 'FILETREE.md', match: 'AI agent handoff guide' },
   { file: 'FILETREE.md', match: 'check-no-ai.mjs' },
   { file: 'AGENTS.md', match: 'npm run check:no-ai' },
+  { file: 'LOG.md', match: 'check:no-ai' },
+  { file: '.agents/plans/split-hours.md', match: 'npm run check:no-ai' },
   { file: 'package.json', match: '"check:no-ai": "node scripts/check-no-ai.mjs"' },
   { file: '.agents/skills/frontend-design/SKILL.md', match: 'AI-generated' },
 ];

@@ -54,6 +54,162 @@ export function canCancelBooking(
   return false;
 }
 
+export function canCancelBookingGroup(
+  earliestStartAt: Date,
+  rows: ReadonlyArray<{ status: BookingStatus; start_at: Date; end_at: Date; expires_at: Date | null }>,
+  actorRole: Role,
+  dbNow: Date,
+  cancelCutoffHours: number,
+): boolean {
+  if (rows.length === 0) return false;
+  let hasActive = false;
+  for (const row of rows) {
+    const effective = getEffectiveBookingStatus(row, dbNow);
+    if (effective !== 'PENDING' && effective !== 'CONFIRMED') {
+      return false;
+    }
+    hasActive = true;
+    if (effective === 'CONFIRMED' && actorRole === 'BOOKER') {
+      if (dbNow.getTime() > earliestStartAt.getTime() - cancelCutoffHours * HOUR_MS) {
+        return false;
+      }
+    }
+  }
+  return hasActive;
+}
+
+export interface NormalizedBookingBlock {
+  startAt: Date;
+  endAt: Date;
+  hours: number;
+}
+
+export function formatBlockRangeInVenueTz(
+  startAt: Date,
+  endAt: Date,
+  timeZone: string,
+): string {
+  const s = getVenueLocalParts(startAt, timeZone);
+  const e = getVenueLocalParts(endAt, timeZone);
+  const endHourLabel = e.date > s.date && e.hour === 0 ? '24:00' : `${String(e.hour).padStart(2, '0')}:00`;
+  return `${String(s.hour).padStart(2, '0')}:00–${endHourLabel}`;
+}
+
+export function normalizeAndValidateOnlineBlocks(input: {
+  blocks: ReadonlyArray<{ startAt: Date; endAt: Date }>;
+  dbNow: Date;
+  settings: VenueSettings;
+}): { blocks: NormalizedBookingBlock[]; totalHours: number; venueDate: string } {
+  const { blocks, dbNow, settings } = input;
+  if (blocks.length === 0) {
+    throw new BookingError(422, 'Select at least one time block.');
+  }
+
+  if (!isValidWholeHourTimezone(settings.timezone)) {
+    throw new BookingError(422, 'Venue timezone configuration is invalid.');
+  }
+
+  const openHour = parseTimeToHour(settings.open_time);
+  const closeHour = parseTimeToHour(settings.close_time);
+  const todayLocal = getVenueLocalParts(dbNow, settings.timezone);
+  const maxDate = addDaysToDateString(todayLocal.date, settings.booking_window_days);
+  const earliestStartMs = dbNow.getTime() + settings.lead_cutoff_min * 60_000;
+
+  let commonDate: string | null = null;
+  const validated: NormalizedBookingBlock[] = [];
+
+  for (const raw of blocks) {
+    const { startAt, endAt } = raw;
+    if (!Number.isFinite(startAt.getTime()) || !Number.isFinite(endAt.getTime())) {
+      throw new BookingError(422, 'Start and end times must be valid timestamps.');
+    }
+    if (endAt.getTime() <= startAt.getTime()) {
+      throw new BookingError(422, 'End time must be after start time.');
+    }
+    if (!isWholeHourInstant(startAt) || !isWholeHourInstant(endAt)) {
+      throw new BookingError(422, 'Booking start and end times must be on whole-hour boundaries.');
+    }
+    const diffMs = endAt.getTime() - startAt.getTime();
+    if (diffMs % HOUR_MS !== 0) {
+      throw new BookingError(422, 'Booking duration must be a whole number of hours.');
+    }
+    const hours = diffMs / HOUR_MS;
+    if (hours < 1) {
+      throw new BookingError(422, 'Each booking block must be at least 1 hour.');
+    }
+
+    const startLocal = getVenueLocalParts(startAt, settings.timezone);
+    const endLocal = getVenueLocalParts(endAt, settings.timezone);
+    if (startLocal.date !== endLocal.date) {
+      throw new BookingError(422, 'Bookings cannot cross midnight in the venue timezone.');
+    }
+
+    if (commonDate === null) {
+      commonDate = startLocal.date;
+    } else if (startLocal.date !== commonDate) {
+      throw new BookingError(
+        422,
+        'All selected hours must be on the same date in the venue timezone.',
+      );
+    }
+
+    if (startLocal.hour < openHour || endLocal.hour > closeHour) {
+      throw new BookingError(
+        422,
+        `Bookings must be within venue hours (${String(openHour).padStart(2, '0')}:00–${String(closeHour).padStart(2, '0')}:00).`,
+      );
+    }
+    if (startAt.getTime() < earliestStartMs) {
+      throw new BookingError(
+        422,
+        `Bookings must be made at least ${settings.lead_cutoff_min} minutes before start time.`,
+      );
+    }
+    if (startLocal.date < todayLocal.date || startLocal.date > maxDate) {
+      throw new BookingError(
+        422,
+        `Bookings must be within the next ${settings.booking_window_days} days.`,
+      );
+    }
+
+    validated.push({ startAt, endAt, hours });
+  }
+
+  validated.sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+
+  const merged: NormalizedBookingBlock[] = [];
+  for (const block of validated) {
+    const prev = merged[merged.length - 1];
+    if (!prev) {
+      merged.push({ ...block });
+      continue;
+    }
+    if (block.startAt.getTime() < prev.endAt.getTime()) {
+      throw new BookingError(422, 'Selected time blocks cannot overlap.');
+    }
+    if (block.startAt.getTime() === prev.endAt.getTime()) {
+      prev.endAt = block.endAt;
+      prev.hours += block.hours;
+      continue;
+    }
+    merged.push({ ...block });
+  }
+
+  const totalHours = merged.reduce((sum, b) => sum + b.hours, 0);
+  if (totalHours > settings.max_hours_per_booking) {
+    throw new BookingError(
+      422,
+      `You can book at most ${settings.max_hours_per_booking} total hours per booking.`,
+    );
+  }
+
+  return {
+    blocks: merged,
+    totalHours,
+    venueDate: commonDate!,
+  };
+}
+
 export function canMarkNoShow(
   booking: {
     kind: BookingKind;

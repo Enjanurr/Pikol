@@ -15,7 +15,8 @@ pickle-court/
   .agents/
     reference/        schema.md, ui-api.md, user-flows.md
     plans/            phase-1-auth.md, slice-1.md ... slice-6.md,
-                      multi-owner.md, dashboard.md, ui-redesign.md
+                      multi-owner.md, dashboard.md, ui-redesign.md,
+                      split-hours.md
     skills/           frontend-design, grill-me, piv-slice
   client/             React + Vite + TypeScript + Tailwind CSS v4 (no Supabase keys or DB URL)
     vite.config.ts    dev proxy /api -> Express (same-origin in dev)
@@ -51,7 +52,9 @@ pickle-court/
                       courts, bookings, exclusion constraint, RLS),
                       0003_court_owner_scoping.sql (courts.owner_id FK + idx),
                       0004_multi_owner_venues.sql (venues, courts.venue_id,
-                      per-venue venue_settings, RLS)
+                      per-venue venue_settings, RLS),
+                      0005_split_hour_bookings.sql (bookings.booking_group_id
+                      UUID NULL + partial index)
       seed/           index.ts (insert-only 2 demo owners with venues,
                       ADMIN, per-venue settings, default courts)
     src/
@@ -83,7 +86,8 @@ pickle-court/
                       storage.ts (magic-byte check + private Supabase REST)
     tests/
       unit/           auth.test.ts, time.test.ts, slice2.test.ts,
-                      slice3.test.ts, slice4.test.ts, slice5.test.ts
+                      slice3.test.ts, slice4.test.ts, slice5.test.ts,
+                      split-hours.test.ts
       integration/    auth/auth.integration.test.ts,
                       bookings/bookings.integration.test.ts,
                       slice2/slice2.integration.test.ts,
@@ -91,6 +95,7 @@ pickle-court/
                       slice4/slice4.integration.test.ts,
                       slice5/slice5.integration.test.ts,
                       slice6/slice6.integration.test.ts,
-                      multi-owner/multi-owner.integration.test.ts (pickle_test)
+                      multi-owner/multi-owner.integration.test.ts,
+                      split-hours/split-hours.integration.test.ts (pickle_test)
   tests/
     e2e/

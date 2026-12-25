@@ -8,21 +8,49 @@ const isoTimestampSchema = z
   .trim()
   .refine((value) => Number.isFinite(Date.parse(value)), 'Must be a valid ISO timestamp.');
 
-export const createBookingSchema = z.object({
-  court_id: z.string().uuid('Valid court_id is required.'),
-  start_at: isoTimestampSchema,
-  end_at: isoTimestampSchema,
-  idempotency_key: z
-    .string()
-    .trim()
-    .max(128, 'Idempotency key must be at most 128 characters.')
-    .optional()
-    .nullable()
-    .transform((val) => {
-      if (!val) return null;
-      return val;
-    }),
-});
+export const bookingBlockSchema = z
+  .object({
+    start_at: isoTimestampSchema,
+    end_at: isoTimestampSchema,
+  })
+  .strip();
+
+export const createBookingSchema = z
+  .object({
+    court_id: z.string().uuid('Valid court_id is required.'),
+    start_at: isoTimestampSchema.optional(),
+    end_at: isoTimestampSchema.optional(),
+    blocks: z.array(bookingBlockSchema).min(1, 'Select at least one time block.').max(24).optional(),
+    idempotency_key: z
+      .string()
+      .trim()
+      .max(128, 'Idempotency key must be at most 128 characters.')
+      .optional()
+      .nullable()
+      .transform((val) => {
+        if (!val) return null;
+        return val;
+      }),
+  })
+  .strip()
+  .superRefine((data, ctx) => {
+    const hasBlocks = Array.isArray(data.blocks) && data.blocks.length > 0;
+    const hasLegacyPair = Boolean(data.start_at && data.end_at);
+    if (!hasBlocks && !hasLegacyPair) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['blocks'],
+        message: 'Provide either start_at/end_at or a non-empty blocks list.',
+      });
+    }
+    if (!hasBlocks && Boolean(data.start_at) !== Boolean(data.end_at)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['end_at'],
+        message: 'Both start_at and end_at are required.',
+      });
+    }
+  });
 
 export const proofUploadFieldsSchema = z.object({
   payment_reference: z

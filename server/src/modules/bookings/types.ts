@@ -61,6 +61,7 @@ export interface CourtRecord extends PublicCourtRecord {
 
 export interface BookingRecord {
   id: string;
+  booking_group_id: string | null;
   court_id: string;
   user_id: string | null;
   kind: BookingKind;
@@ -84,15 +85,23 @@ export interface BookingRecord {
   cancelled_by: string | null;
 }
 
-export interface CreateOnlineBookingInput {
-  courtId: string;
+export interface BookingBlockInput {
   startAt: Date | string;
   endAt: Date | string;
+}
+
+export interface CreateOnlineBookingInput {
+  courtId: string;
+  startAt?: Date | string;
+  endAt?: Date | string;
+  blocks?: BookingBlockInput[];
   idempotencyKey?: string | null;
 }
 
 export interface CreateOnlineBookingResult {
   booking: BookingRecord;
+  bookings: BookingRecord[];
+  bookingGroupId: string | null;
   replayed: boolean;
 }
 

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert } from '../../components/Alert';
 import { CheckIcon, RefreshIcon } from '../../components/Icons';
+import { Modal } from '../../components/Modal';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
-import { subscribeAvailabilityChanges } from '../../lib/booking-api';
+import { mergeSlotIndices, subscribeAvailabilityChanges } from '../../lib/booking-api';
 import {
   BTN_PRIMARY,
   BTN_SECONDARY,
@@ -44,6 +45,11 @@ export function AvailabilityPage() {
   const [error, setError] = useState<string | null>(null);
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const [selection, setSelection] = useState<SelectedRange | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<{
+    courtId: string;
+    courtName: string;
+    slotIdx: number;
+  } | null>(null);
 
   const requestSeqRef = useRef(0);
   const selectedVenueIdRef = useRef(selectedVenueId);
@@ -103,12 +109,17 @@ export function AvailabilityPage() {
         );
 
         if (silent) {
+          const serverNowMs = response.server_now ? Date.parse(response.server_now) : null;
           setSelection((prev) => {
             if (!prev) return prev;
             const court = response.courts.find((c) => c.id === prev.courtId);
             const stillOpen =
               Boolean(court) &&
-              prev.slotIndices.every((idx) => court!.slots[idx]?.state === 'open');
+              prev.slotIndices.every((idx) => {
+                const slot = response.slots[idx];
+                const isPast = serverNowMs !== null && slot ? Date.parse(slot.startAt) <= serverNowMs : false;
+                return !isPast && court!.slots[idx]?.state === 'open';
+              });
             if (!stillOpen) {
               setSelectionError(
                 'One of your selected slots is no longer open. Pick another open time.',
@@ -206,66 +217,67 @@ export function AvailabilityPage() {
     }
   };
 
+  const serverNowMs = data?.server_now ? Date.parse(data.server_now) : null;
+
+  const isSlotPast = (startAt: string): boolean =>
+    serverNowMs !== null && Date.parse(startAt) <= serverNowMs;
+
   const handleSlotClick = (court: AvailabilityCourt, slotIdx: number) => {
     if (!data || isStaff) return;
+    const slot = data.slots[slotIdx];
     const cell = court.slots[slotIdx];
-    if (!cell || cell.state !== 'open') return;
+    if (!slot || !cell || cell.state !== 'open' || isSlotPast(slot.startAt)) return;
     setSelectionError(null);
 
-    if (!selection || selection.courtId !== court.id) {
+    if (!selection || selection.slotIndices.length === 0) {
       setSelection({ courtId: court.id, slotIndices: [slotIdx] });
       return;
     }
 
-    const sorted = [...selection.slotIndices].sort((a, b) => a - b);
-    const min = sorted[0];
-    const max = sorted[sorted.length - 1];
+    if (selection.courtId !== court.id) {
+      setPendingSwitch({ courtId: court.id, courtName: court.name, slotIdx });
+      return;
+    }
 
     if (selection.slotIndices.includes(slotIdx)) {
-      if (slotIdx === min || slotIdx === max) {
-        const next = sorted.filter((idx) => idx !== slotIdx);
-        setSelection(next.length > 0 ? { courtId: court.id, slotIndices: next } : null);
-      } else {
-        setSelection({ courtId: court.id, slotIndices: [slotIdx] });
-      }
+      const next = selection.slotIndices.filter((idx) => idx !== slotIdx);
+      setSelection(next.length > 0 ? { courtId: court.id, slotIndices: next } : null);
       return;
     }
 
-    if (slotIdx === min - 1 || slotIdx === max + 1) {
-      if (sorted.length >= data.max_hours_per_booking) {
-        setSelectionError(
-          `You can reserve up to ${data.max_hours_per_booking} consecutive hours in one booking.`,
-        );
-        return;
-      }
-      setSelection({
-        courtId: court.id,
-        slotIndices: [...sorted, slotIdx].sort((a, b) => a - b),
-      });
-      return;
-    }
+    setSelection({
+      courtId: court.id,
+      slotIndices: [...selection.slotIndices, slotIdx].sort((a, b) => a - b),
+    });
+  };
 
-    setSelection({ courtId: court.id, slotIndices: [slotIdx] });
+  const handleConfirmCourtSwitch = () => {
+    if (!pendingSwitch) return;
+    setSelectionError(null);
+    setSelection({ courtId: pendingSwitch.courtId, slotIndices: [pendingSwitch.slotIdx] });
+    setPendingSwitch(null);
   };
 
   const selectedCourt =
     data && selection ? data.courts.find((c) => c.id === selection.courtId) ?? null : null;
-  const selectedSlots =
-    data && selection
-      ? [...selection.slotIndices].sort((a, b) => a - b).map((idx) => data.slots[idx])
-      : [];
+  const mergedRanges =
+    data && selection ? mergeSlotIndices(selection.slotIndices, data.slots) : [];
+  const totalSelectedHours = mergedRanges.reduce((sum, r) => sum + r.hours, 0);
+  const exceedsMaxHours = Boolean(data && totalSelectedHours > data.max_hours_per_booking);
+  const formattedRangesLabel = mergedRanges.map((r) => r.label).join(', ');
 
   const handleContinue = () => {
-    if (!data || !selectedCourt || selectedSlots.length === 0) return;
-    const first = selectedSlots[0];
-    const last = selectedSlots[selectedSlots.length - 1];
+    if (!data || !selectedCourt || mergedRanges.length === 0 || exceedsMaxHours) return;
     const params = new URLSearchParams({
       venueId: data.venue.id,
       courtId: selectedCourt.id,
       date: data.date,
-      startAt: first.startAt,
-      endAt: last.endAt,
+      blocks: mergedRanges.map((r) => `${r.startAt}~${r.endAt}`).join(','),
     });
+    if (mergedRanges.length === 1) {
+      params.set('startAt', mergedRanges[0].startAt);
+      params.set('endAt', mergedRanges[0].endAt);
+    }
     const bookPath = `/book?${params.toString()}`;
     if (!user) {
       navigate(`/login?next=${encodeURIComponent(bookPath)}`);
@@ -281,8 +293,8 @@ export function AvailabilityPage() {
           <h1 className="m-0 text-2xl font-bold text-ink sm:text-3xl">Court availability</h1>
           <p className="mt-1.5 max-w-2xl text-sm text-ink-muted sm:text-[15px]">
             {data
-              ? `Showing hours for ${data.venue.name} in ${data.timezone}. Pick consecutive open hours on one court.`
-              : 'Pick consecutive open hours on a court to hold your slot.'}
+              ? `Showing hours for ${data.venue.name} in ${data.timezone}. Pick open hours on one court. They don't have to be back to back.`
+              : "Pick open hours on one court. They don't have to be back to back."}
           </p>
         </div>
 
@@ -415,11 +427,12 @@ export function AvailabilityPage() {
                     {data.courts.map((court) => {
                       const cell = court.slots[slotIdx];
                       const state = cell?.state ?? 'open';
+                      const past = isSlotPast(slot.startAt);
                       const isSelected =
                         selection?.courtId === court.id &&
                         selection.slotIndices.includes(slotIdx);
 
-                      if (state === 'open' && !isStaff) {
+                      if (state === 'open' && !past && !isStaff) {
                         return (
                           <td key={court.id} className="px-2 py-2 text-center">
                             <button
@@ -435,6 +448,16 @@ export function AvailabilityPage() {
                               {isSelected && <CheckIcon className="h-3.5 w-3.5 shrink-0" />}
                               <span>{isSelected ? 'Selected' : SLOT_STATE_LABELS[state]}</span>
                             </button>
+                          </td>
+                        );
+                      }
+
+                      if (state === 'open' && past) {
+                        return (
+                          <td key={court.id} className="px-2 py-2 text-center">
+                            <span className="inline-flex min-h-[44px] w-full min-w-[96px] items-center justify-center rounded-lg border border-border bg-surface-subtle px-3 text-xs font-semibold text-ink-muted">
+                              Past
+                            </span>
                           </td>
                         );
                       }
@@ -457,31 +480,40 @@ export function AvailabilityPage() {
         </div>
       ) : null}
 
-      {selectedCourt && selectedSlots.length > 0 && data && (
+      {selectedCourt && mergedRanges.length > 0 && data && (
         <div
           role="region"
           aria-label="Selected time slots"
-          className="sticky bottom-3 z-20 rounded-xl border-2 border-brand bg-white p-4 shadow-[0_8px_24px_rgba(11,61,43,0.16)]"
+          className="sticky bottom-3 z-20 space-y-2.5 rounded-xl border-2 border-brand bg-white p-4 shadow-[0_8px_24px_rgba(11,61,43,0.16)]"
         >
+          {exceedsMaxHours && (
+            <Alert variant="warning">
+              You selected {totalSelectedHours} hours, which exceeds the limit of{' '}
+              {data.max_hours_per_booking} total hours per booking. Remove{' '}
+              {totalSelectedHours - data.max_hours_per_booking}{' '}
+              {totalSelectedHours - data.max_hours_per_booking === 1 ? 'hour' : 'hours'} to
+              continue.
+            </Alert>
+          )}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:flex sm:flex-wrap sm:items-baseline">
+            <div className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:flex sm:flex-wrap sm:items-baseline">
               <div>
                 <div className="font-display text-base font-bold text-ink">{selectedCourt.name}</div>
-                <div className="text-xs text-ink-muted">{data.date}</div>
+                <div className="text-xs text-ink-muted">
+                  {data.date} ({data.timezone})
+                </div>
               </div>
               <div>
-                <div className="font-semibold text-ink tabular-nums">
-                  {selectedSlots[0].label}–
-                  {String(selectedSlots[selectedSlots.length - 1].hour + 1).padStart(2, '0')}:00
-                </div>
+                <div className="font-semibold text-ink tabular-nums">{formattedRangesLabel}</div>
                 <div className="text-xs text-ink-muted">
-                  {selectedSlots.length} {selectedSlots.length === 1 ? 'hour' : 'hours'}
+                  {totalSelectedHours} {totalSelectedHours === 1 ? 'hour' : 'hours'}
+                  {mergedRanges.length > 1 ? ` · ${mergedRanges.length} blocks` : ''}
                 </div>
               </div>
-              <div className="col-span-2 pt-1 sm:col-span-1 sm:pt-0">
+              <div className="pt-1 sm:pt-0">
                 <span className="text-xs text-ink-muted">Estimated total </span>
                 <strong className="text-base font-bold text-brand tabular-nums">
-                  {data.currency} {selectedCourt.hourlyRate * selectedSlots.length}
+                  {data.currency} {selectedCourt.hourlyRate * totalSelectedHours}
                 </strong>
               </div>
             </div>
@@ -490,13 +522,46 @@ export function AvailabilityPage() {
               <button type="button" className={BTN_SECONDARY} onClick={() => setSelection(null)}>
                 Clear
               </button>
-              <button type="button" className={BTN_PRIMARY} onClick={handleContinue}>
+              <button
+                type="button"
+                className={BTN_PRIMARY}
+                disabled={exceedsMaxHours}
+                onClick={handleContinue}
+              >
                 {user ? 'Continue to confirm' : 'Sign in to book'}
               </button>
             </div>
           </div>
         </div>
       )}
+
+      <Modal
+        open={Boolean(pendingSwitch)}
+        title="Switch court?"
+        subtitle="Each booking covers open hours on one court."
+        onClose={() => setPendingSwitch(null)}
+      >
+        {pendingSwitch && selectedCourt && (
+          <div className="space-y-4">
+            <p className="m-0 text-sm text-ink-secondary">
+              You already selected hours on <strong>{selectedCourt.name}</strong>. Clear your
+              current selection and switch to <strong>{pendingSwitch.courtName}</strong>?
+            </p>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                className={BTN_SECONDARY}
+                onClick={() => setPendingSwitch(null)}
+              >
+                Keep current selection
+              </button>
+              <button type="button" className={BTN_PRIMARY} onClick={handleConfirmCourtSwitch}>
+                Switch court
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </section>
   );
 }

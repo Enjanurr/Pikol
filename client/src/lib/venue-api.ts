@@ -68,6 +68,7 @@ export interface AvailabilityResponse {
   max_hours_per_booking: number;
   min_date: string;
   max_date: string;
+  server_now?: string;
   slots: AvailabilitySlotHeader[];
   courts: AvailabilityCourt[];
 }

@@ -168,6 +168,12 @@ describe('Slice 5 Owner Operations & Admin Owner-Account Management (real Postgr
     );
     await pool.query(multiOwnerRaw.split('-- Down Migration')[0]);
 
+    const splitHoursRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0005_split_hour_bookings.sql'),
+      'utf8',
+    );
+    await pool.query(splitHoursRaw.split('-- Down Migration')[0]);
+
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     tomorrowDate = addDaysToDateString(
       getVenueLocalParts(nowRes.rows[0].db_now, 'Asia/Manila').date,

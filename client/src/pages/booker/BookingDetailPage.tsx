@@ -8,10 +8,12 @@ import { ApiError } from '../../lib/api-client';
 import {
   cancelBooking,
   fetchBookingById,
+  formatMergedRanges,
   formatVenueRange,
   getVenueDateForIso,
   uploadBookingProof,
   type BookingDetailResponse,
+  type SafeBookingView,
 } from '../../lib/booking-api';
 import {
   BTN_DANGER,
@@ -154,7 +156,14 @@ export function BookingDetailPage() {
     setUploadNotice(null);
     try {
       const res = await uploadBookingProof(detail.booking.id, file, reference);
-      setDetail({ ...detail, booking: res.booking, server_now: res.server_now });
+      const updatedBookings =
+        res.bookings && res.bookings.length > 0 ? res.bookings : [res.booking];
+      setDetail({
+        ...detail,
+        booking: res.booking,
+        bookings: updatedBookings,
+        server_now: res.server_now,
+      });
       setServerOffsetMs(Date.parse(res.server_now) - Date.now());
       setFile(null);
       setConfirmUpload(false);
@@ -219,6 +228,18 @@ export function BookingDetailPage() {
   }
 
   const { booking, timezone, currency } = detail;
+  const groupBookings: SafeBookingView[] =
+    detail.bookings && detail.bookings.length > 0 ? detail.bookings : [booking];
+  const isGrouped = groupBookings.length > 1;
+  const displayTotalPrice =
+    detail.group_total_price ?? groupBookings.reduce((sum, b) => sum + b.total_price, 0);
+  const displayTotalHours =
+    detail.group_total_hours ??
+    groupBookings.reduce(
+      (sum, b) => sum + Math.max(0, (Date.parse(b.end_at) - Date.parse(b.start_at)) / 3_600_000),
+      0,
+    );
+  const distinctStatuses = new Set(groupBookings.map((b) => b.status));
   const serverNowEstimateMs = nowMs + serverOffsetMs;
   const remainingMs = booking.expires_at
     ? Math.max(0, Date.parse(booking.expires_at) - serverNowEstimateMs)
@@ -296,13 +317,40 @@ export function BookingDetailPage() {
           <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
             <dt className="text-ink-muted">Schedule</dt>
             <dd className="m-0 font-medium text-ink tabular-nums sm:text-right">
-              {formatVenueRange(booking.start_at, booking.end_at, timezone)}
+              {isGrouped
+                ? formatMergedRanges(groupBookings, timezone)
+                : formatVenueRange(booking.start_at, booking.end_at, timezone)}
+            </dd>
+          </div>
+          {isGrouped && (
+            <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+              <dt className="text-ink-muted">Blocks ({groupBookings.length})</dt>
+              <dd className="m-0 space-y-1.5 sm:text-right">
+                {groupBookings.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-2 text-xs sm:justify-end"
+                  >
+                    <span className="text-ink-secondary tabular-nums">
+                      {formatVenueRange(item.start_at, item.end_at, timezone)} · {currency}{' '}
+                      {item.total_price}
+                    </span>
+                    {distinctStatuses.size > 1 && <StatusBadge status={item.status} />}
+                  </div>
+                ))}
+              </dd>
+            </div>
+          )}
+          <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+            <dt className="text-ink-muted">Duration</dt>
+            <dd className="m-0 font-medium text-ink tabular-nums sm:text-right">
+              {displayTotalHours} {displayTotalHours === 1 ? 'hour' : 'hours'}
             </dd>
           </div>
           <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
             <dt className="font-semibold text-ink">Total price</dt>
             <dd className="m-0 font-display text-lg font-bold text-brand tabular-nums sm:text-right">
-              {currency} {booking.total_price}
+              {currency} {displayTotalPrice}
             </dd>
           </div>
           {booking.payment_reference && (

@@ -62,6 +62,7 @@ export interface AvailabilityResponse {
   max_hours_per_booking: number;
   min_date: string;
   max_date: string;
+  server_now: string;
   slots: AvailabilitySlotHeader[];
   courts: AvailabilityCourt[];
 }
@@ -184,6 +185,7 @@ export async function getAvailabilityForDate(
       max_hours_per_booking: settings.max_hours_per_booking,
       min_date: minDate,
       max_date: maxDate,
+      server_now: settings.db_now.toISOString(),
       slots,
       courts: activeCourts.map((court) => ({
         id: court.id,
@@ -253,6 +255,7 @@ export async function getAvailabilityForDate(
     max_hours_per_booking: settings.max_hours_per_booking,
     min_date: minDate,
     max_date: maxDate,
+    server_now: settings.db_now.toISOString(),
     slots,
     courts,
   };

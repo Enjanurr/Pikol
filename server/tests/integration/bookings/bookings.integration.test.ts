@@ -94,6 +94,12 @@ describe('Slice 1 Bookings schema & integrity (real PostgreSQL)', () => {
     );
     await pool.query(multiOwnerRaw.split('-- Down Migration')[0]);
 
+    const splitHoursRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0005_split_hour_bookings.sql'),
+      'utf8',
+    );
+    await pool.query(splitHoursRaw.split('-- Down Migration')[0]);
+
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     const todayVenue = getVenueLocalParts(nowRes.rows[0].db_now, 'Asia/Manila').date;
     tomorrowDate = addDaysToDateString(todayVenue, 1);

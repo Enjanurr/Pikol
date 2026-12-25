@@ -156,6 +156,12 @@ describe('Slice 6 Per-Owner Court & Booking Scoping and Admin-Only Settings (rea
     const multiOwnerRaw = await readFile(resolve(__dirname, '../../../db/migrations/0004_multi_owner_venues.sql'), 'utf8');
     await pool.query(multiOwnerRaw.split('-- Down Migration')[0]);
 
+    const splitHoursRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0005_split_hour_bookings.sql'),
+      'utf8',
+    );
+    await pool.query(splitHoursRaw.split('-- Down Migration')[0]);
+
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     tomorrowDate = addDaysToDateString(getVenueLocalParts(nowRes.rows[0].db_now, 'Asia/Manila').date, 1);
   });

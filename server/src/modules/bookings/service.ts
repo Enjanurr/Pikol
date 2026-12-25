@@ -1,12 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { withTransaction } from '../../lib/db.js';
 import { addDaysToDateString, venueDateHourToUtc } from '../../lib/time.js';
 import type { Role } from '../auth/types.js';
 import {
   canCancelBooking,
+  canCancelBookingGroup,
   canMarkNoShow,
+  formatBlockRangeInVenueTz,
   getEffectiveBookingStatus,
-  validateOnlineBookingRules,
+  normalizeAndValidateOnlineBlocks,
   validateStaffSlotRules,
 } from './rules.js';
 import {
@@ -23,6 +26,7 @@ import type { OwnerBookingsQuery } from './validation.js';
 
 export interface SafeBookingView {
   id: string;
+  booking_group_id: string | null;
   venue_id: string;
   venue_name: string;
   venue_location: string;
@@ -62,6 +66,7 @@ export interface OwnerBookingView extends SafeBookingView {
 
 interface JoinedBookingRow {
   id: string;
+  booking_group_id: string | null;
   venue_id: string;
   venue_name: string;
   venue_location: string;
@@ -110,6 +115,7 @@ export function toSafeBookingView(
   const effectiveStatus = getEffectiveBookingStatus(row, dbNow);
   return {
     id: row.id,
+    booking_group_id: row.booking_group_id,
     venue_id: row.venue_id,
     venue_name: row.venue_name,
     venue_location: row.venue_location,
@@ -136,7 +142,7 @@ export function toSafeBookingView(
 }
 
 const BOOKING_COLUMNS = `
-  id, court_id, user_id, kind, status, start_at, end_at, total_price,
+  id, booking_group_id, court_id, user_id, kind, status, start_at, end_at, total_price,
   expires_at, guest_name, guest_phone, note, proof_file_key, payment_reference,
   proof_submitted_at, rejection_reason, idempotency_key, created_by,
   created_at, updated_at, cancelled_at, cancelled_by
@@ -262,8 +268,24 @@ export async function createOnlineBooking(
     throw new BookingError(403, 'Only booker accounts can create online bookings.');
   }
 
-  const startAt = parseTimestamp(input.startAt, 'Start time');
-  const endAt = parseTimestamp(input.endAt, 'End time');
+  const rawBlocks =
+    Array.isArray(input.blocks) && input.blocks.length > 0
+      ? input.blocks.map((b, idx) => ({
+          startAt: parseTimestamp(b.startAt, `Block ${idx + 1} start time`),
+          endAt: parseTimestamp(b.endAt, `Block ${idx + 1} end time`),
+        }))
+      : input.startAt !== undefined && input.endAt !== undefined
+        ? [
+            {
+              startAt: parseTimestamp(input.startAt, 'Start time'),
+              endAt: parseTimestamp(input.endAt, 'End time'),
+            },
+          ]
+        : [];
+  if (rawBlocks.length === 0) {
+    throw new BookingError(422, 'Provide at least one booking time block.');
+  }
+
   const idempotencyKey =
     typeof input.idempotencyKey === 'string' && input.idempotencyKey.trim().length > 0
       ? input.idempotencyKey.trim()
@@ -284,6 +306,18 @@ export async function createOnlineBooking(
         throw new BookingError(403, 'Only booker accounts can create online bookings.');
       }
 
+      const { court, ownerIsActive, settings, dbNow } = await lockCourtVenueAndSettings(
+        client,
+        input.courtId,
+      );
+
+      // Normalize (sort, reject overlaps, merge touching blocks) BEFORE checking idempotency replay.
+      const normalized = normalizeAndValidateOnlineBlocks({
+        blocks: rawBlocks,
+        dbNow,
+        settings,
+      });
+
       if (idempotencyKey) {
         const existingRes = await client.query<BookingRecord>(
           `SELECT ${BOOKING_COLUMNS}
@@ -293,12 +327,33 @@ export async function createOnlineBooking(
         );
         const existing = existingRes.rows[0];
         if (existing) {
+          const groupRows = existing.booking_group_id
+            ? (
+                await client.query<BookingRecord>(
+                  `SELECT ${BOOKING_COLUMNS}
+                   FROM public.bookings
+                   WHERE booking_group_id = $1
+                   ORDER BY start_at ASC`,
+                  [existing.booking_group_id],
+                )
+              ).rows
+            : [existing];
+
           const sameDetails =
-            existing.court_id === input.courtId &&
-            existing.start_at.getTime() === startAt.getTime() &&
-            existing.end_at.getTime() === endAt.getTime();
+            groupRows.length === normalized.blocks.length &&
+            groupRows.every(
+              (row, idx) =>
+                row.court_id === input.courtId &&
+                row.start_at.getTime() === normalized.blocks[idx].startAt.getTime() &&
+                row.end_at.getTime() === normalized.blocks[idx].endAt.getTime(),
+            );
           if (sameDetails) {
-            return { booking: existing, replayed: true };
+            return {
+              booking: groupRows[0],
+              bookings: groupRows,
+              bookingGroupId: existing.booking_group_id,
+              replayed: true,
+            };
           }
           throw new BookingError(
             422,
@@ -307,23 +362,12 @@ export async function createOnlineBooking(
         }
       }
 
-      const { court, ownerIsActive, settings, dbNow } = await lockCourtVenueAndSettings(
-        client,
-        input.courtId,
-      );
       if (!court.is_active) {
         throw new BookingError(422, 'This court is inactive and cannot be booked.');
       }
       if (!ownerIsActive) {
         throw new BookingError(422, 'This venue is currently unavailable for booking.');
       }
-
-      const { hours } = validateOnlineBookingRules({
-        startAt,
-        endAt,
-        dbNow,
-        settings,
-      });
 
       // Expire overdue PENDING holds on this locked court (sleep/restart-safe; no sweep required).
       await client.query(
@@ -333,10 +377,10 @@ export async function createOnlineBooking(
         [court.id],
       );
 
-      // Count active PENDING holds PER VENUE using DB time and that venue's max_pending_per_user.
+      // Count active PENDING holds PER VENUE; a split-hour group counts as ONE hold.
       if (settings.proof_required) {
         const pendingRes = await client.query<{ count: number }>(
-          `SELECT COUNT(*)::int AS count
+          `SELECT COUNT(DISTINCT COALESCE(b.booking_group_id, b.id))::int AS count
            FROM public.bookings b
            JOIN public.courts c ON c.id = b.court_id
            WHERE b.user_id = $1
@@ -353,34 +397,70 @@ export async function createOnlineBooking(
         }
       }
 
-      const totalPrice = court.hourly_rate * hours;
+      // Pre-check each block while holding the court lock so the 409 names the conflicting block.
+      for (const block of normalized.blocks) {
+        const conflictRes = await client.query<{ id: string }>(
+          `SELECT id
+           FROM public.bookings
+           WHERE court_id = $1
+             AND status IN ('PENDING', 'CONFIRMED', 'COMPLETED')
+             AND start_at < $3
+             AND end_at > $2
+           LIMIT 1`,
+          [court.id, block.startAt, block.endAt],
+        );
+        if (conflictRes.rows.length > 0) {
+          throw new BookingError(
+            409,
+            `Selected time slot ${formatBlockRangeInVenueTz(block.startAt, block.endAt, settings.timezone)} is already taken.`,
+          );
+        }
+      }
+
       const status = settings.proof_required ? 'PENDING' : 'CONFIRMED';
+      const bookingGroupId = normalized.blocks.length > 1 ? randomUUID() : null;
+      const expiryRes =
+        status === 'PENDING'
+          ? await client.query<{ expires_at: Date }>(
+              `SELECT now() + ($1 * interval '1 minute') AS expires_at`,
+              [settings.hold_minutes],
+            )
+          : null;
+      const sharedExpiresAt = expiryRes?.rows[0]?.expires_at ?? null;
 
-      const insertRes = await client.query<BookingRecord>(
-        `INSERT INTO public.bookings (
-           court_id, user_id, kind, status, start_at, end_at,
-           total_price, expires_at, idempotency_key, created_by
-         )
-         VALUES (
-           $1, $2, 'ONLINE', $3, $4, $5,
-           $6,
-           CASE WHEN $3 = 'PENDING' THEN now() + ($7 * interval '1 minute') ELSE NULL END,
-           $8, $2
-         )
-         RETURNING ${BOOKING_COLUMNS}`,
-        [
-          court.id,
-          actor.id,
-          status,
-          startAt,
-          endAt,
-          totalPrice,
-          settings.hold_minutes,
-          idempotencyKey,
-        ],
-      );
+      const insertedRows: BookingRecord[] = [];
+      for (let i = 0; i < normalized.blocks.length; i += 1) {
+        const block = normalized.blocks[i];
+        const totalPrice = court.hourly_rate * block.hours;
+        const rowIdempotencyKey = i === 0 ? idempotencyKey : null;
+        const insertRes = await client.query<BookingRecord>(
+          `INSERT INTO public.bookings (
+             booking_group_id, court_id, user_id, kind, status, start_at, end_at,
+             total_price, expires_at, idempotency_key, created_by
+           )
+           VALUES ($1, $2, $3, 'ONLINE', $4, $5, $6, $7, $8, $9, $3)
+           RETURNING ${BOOKING_COLUMNS}`,
+          [
+            bookingGroupId,
+            court.id,
+            actor.id,
+            status,
+            block.startAt,
+            block.endAt,
+            totalPrice,
+            sharedExpiresAt,
+            rowIdempotencyKey,
+          ],
+        );
+        insertedRows.push(insertRes.rows[0]);
+      }
 
-      return { booking: insertRes.rows[0], replayed: false };
+      return {
+        booking: insertedRows[0],
+        bookings: insertedRows,
+        bookingGroupId,
+        replayed: false,
+      };
     });
   } catch (err) {
     if (err instanceof BookingError) {
@@ -399,10 +479,48 @@ export async function createOnlineBooking(
 
 export interface BookingDetailResult {
   booking: SafeBookingView;
+  bookings: SafeBookingView[];
+  booking_group_id: string | null;
+  group_total_price: number;
+  group_total_hours: number;
   timezone: string;
   currency: string;
   cancel_cutoff_hours: number;
   server_now: string;
+}
+
+const JOINED_BOOKING_SELECT = `
+  b.id,
+  b.booking_group_id,
+  c.venue_id,
+  v.name AS venue_name,
+  v.location AS venue_location,
+  v.owner_id AS venue_owner_id,
+  v.payment_instructions,
+  b.court_id,
+  c.name AS court_name,
+  c.type AS court_type,
+  b.user_id,
+  b.kind,
+  b.status,
+  b.start_at,
+  b.end_at,
+  b.total_price,
+  b.expires_at,
+  (b.proof_submitted_at IS NOT NULL) AS proof_submitted,
+  b.proof_submitted_at,
+  b.payment_reference,
+  b.rejection_reason,
+  b.created_at,
+  s.timezone,
+  s.currency,
+  s.cancel_cutoff_hours,
+  s.no_show_grace_min,
+  now() AS db_now
+`;
+
+function computeHoursBetween(startIso: string, endIso: string): number {
+  return Math.max(0, (Date.parse(endIso) - Date.parse(startIso)) / 3_600_000);
 }
 
 export async function listMyBookings(
@@ -417,33 +535,7 @@ export async function listMyBookings(
 }> {
   // Never select proof_file_key or expose storage URLs to bookers.
   const rowsRes = await pool.query<JoinedBookingRow>(
-    `SELECT
-       b.id,
-       c.venue_id,
-       v.name AS venue_name,
-       v.location AS venue_location,
-       v.owner_id AS venue_owner_id,
-       v.payment_instructions,
-       b.court_id,
-       c.name AS court_name,
-       c.type AS court_type,
-       b.user_id,
-       b.kind,
-       b.status,
-       b.start_at,
-       b.end_at,
-       b.total_price,
-       b.expires_at,
-       (b.proof_submitted_at IS NOT NULL) AS proof_submitted,
-       b.proof_submitted_at,
-       b.payment_reference,
-       b.rejection_reason,
-       b.created_at,
-       s.timezone,
-       s.currency,
-       s.cancel_cutoff_hours,
-       s.no_show_grace_min,
-       now() AS db_now
+    `SELECT ${JOINED_BOOKING_SELECT}
      FROM public.bookings b
      JOIN public.courts c ON c.id = b.court_id
      JOIN public.venues v ON v.id = c.venue_id
@@ -456,10 +548,38 @@ export async function listMyBookings(
   const dbNow = rowsRes.rows[0]?.db_now ?? new Date();
   const first = rowsRes.rows[0];
 
+  // For grouped bookings, compute booker can_cancel against the earliest block's start_at.
+  const groupMap = new Map<string, JoinedBookingRow[]>();
+  for (const row of rowsRes.rows) {
+    if (row.booking_group_id) {
+      const list = groupMap.get(row.booking_group_id) ?? [];
+      list.push(row);
+      groupMap.set(row.booking_group_id, list);
+    }
+  }
+  const groupCanCancel = new Map<string, boolean>();
+  for (const [groupId, items] of groupMap.entries()) {
+    const sorted = [...items].sort((a, b) => a.start_at.getTime() - b.start_at.getTime());
+    groupCanCancel.set(
+      groupId,
+      canCancelBookingGroup(
+        sorted[0].start_at,
+        sorted,
+        'BOOKER',
+        sorted[0].db_now,
+        sorted[0].cancel_cutoff_hours,
+      ),
+    );
+  }
+
   return {
-    bookings: rowsRes.rows.map((row) =>
-      toSafeBookingView(row, row.db_now, 'BOOKER', row.cancel_cutoff_hours, false),
-    ),
+    bookings: rowsRes.rows.map((row) => {
+      const view = toSafeBookingView(row, row.db_now, 'BOOKER', row.cancel_cutoff_hours, false);
+      if (row.booking_group_id && groupCanCancel.has(row.booking_group_id)) {
+        view.can_cancel = groupCanCancel.get(row.booking_group_id)!;
+      }
+      return view;
+    }),
     timezone: first?.timezone ?? 'Asia/Manila',
     currency: first?.currency ?? 'PHP',
     cancel_cutoff_hours: first?.cancel_cutoff_hours ?? 12,
@@ -473,33 +593,7 @@ export async function getBookingById(
   actor: { id: string; role: Role },
 ): Promise<BookingDetailResult> {
   const rowRes = await pool.query<JoinedBookingRow>(
-    `SELECT
-       b.id,
-       c.venue_id,
-       v.name AS venue_name,
-       v.location AS venue_location,
-       v.owner_id AS venue_owner_id,
-       v.payment_instructions,
-       b.court_id,
-       c.name AS court_name,
-       c.type AS court_type,
-       b.user_id,
-       b.kind,
-       b.status,
-       b.start_at,
-       b.end_at,
-       b.total_price,
-       b.expires_at,
-       (b.proof_submitted_at IS NOT NULL) AS proof_submitted,
-       b.proof_submitted_at,
-       b.payment_reference,
-       b.rejection_reason,
-       b.created_at,
-       s.timezone,
-       s.currency,
-       s.cancel_cutoff_hours,
-       s.no_show_grace_min,
-       now() AS db_now
+    `SELECT ${JOINED_BOOKING_SELECT}
      FROM public.bookings b
      JOIN public.courts c ON c.id = b.court_id
      JOIN public.venues v ON v.id = c.venue_id
@@ -519,8 +613,53 @@ export async function getBookingById(
     throw new BookingError(404, 'Booking not found.');
   }
 
+  const groupRows = row.booking_group_id
+    ? (
+        await pool.query<JoinedBookingRow>(
+          `SELECT ${JOINED_BOOKING_SELECT}
+           FROM public.bookings b
+           JOIN public.courts c ON c.id = b.court_id
+           JOIN public.venues v ON v.id = c.venue_id
+           JOIN public.venue_settings s ON s.venue_id = c.venue_id
+           WHERE b.booking_group_id = $1
+           ORDER BY b.start_at ASC`,
+          [row.booking_group_id],
+        )
+      ).rows
+    : [row];
+
+  const groupCanCancel =
+    row.booking_group_id && actor.role === 'BOOKER'
+      ? canCancelBookingGroup(
+          groupRows[0].start_at,
+          groupRows,
+          actor.role,
+          row.db_now,
+          row.cancel_cutoff_hours,
+        )
+      : null;
+
+  const bookingViews = groupRows.map((gRow) => {
+    const view = toSafeBookingView(gRow, row.db_now, actor.role, gRow.cancel_cutoff_hours, true);
+    if (groupCanCancel !== null) {
+      view.can_cancel = groupCanCancel;
+    }
+    return view;
+  });
+
+  const primaryView = bookingViews.find((v) => v.id === row.id) ?? bookingViews[0];
+  const groupTotalPrice = bookingViews.reduce((sum, v) => sum + v.total_price, 0);
+  const groupTotalHours = bookingViews.reduce(
+    (sum, v) => sum + computeHoursBetween(v.start_at, v.end_at),
+    0,
+  );
+
   return {
-    booking: toSafeBookingView(row, row.db_now, actor.role, row.cancel_cutoff_hours, true),
+    booking: primaryView,
+    bookings: bookingViews,
+    booking_group_id: row.booking_group_id,
+    group_total_price: groupTotalPrice,
+    group_total_hours: groupTotalHours,
     timezone: row.timezone,
     currency: row.currency,
     cancel_cutoff_hours: row.cancel_cutoff_hours,
@@ -676,6 +815,7 @@ export async function listOwnerBookings(
   const rowsRes = await pool.query<OwnerJoinedBookingRow>(
     `SELECT
        b.id,
+       b.booking_group_id,
        c.venue_id,
        v.name AS venue_name,
        v.location AS venue_location,
@@ -755,66 +895,83 @@ export async function approveBooking(
     throw new BookingError(403, 'Only owner or admin accounts can approve bookings.');
   }
 
-  const updateRes =
-    actor.role === 'OWNER'
-      ? await pool.query<{ id: string }>(
-          `UPDATE public.bookings b
-           SET status = 'CONFIRMED',
-               expires_at = NULL,
-               updated_at = now()
-           FROM public.courts c
-           JOIN public.venues v ON v.id = c.venue_id
-           WHERE b.id = $1
-             AND b.court_id = c.id
-             AND v.owner_id = $2
-             AND b.status = 'PENDING'
-             AND b.proof_submitted_at IS NOT NULL
-             AND b.expires_at > now()
-           RETURNING b.id`,
-          [bookingId, actor.id],
-        )
-      : await pool.query<{ id: string }>(
-          `UPDATE public.bookings
-           SET status = 'CONFIRMED',
-               expires_at = NULL,
-               updated_at = now()
-           WHERE id = $1
-             AND status = 'PENDING'
-             AND proof_submitted_at IS NOT NULL
-             AND expires_at > now()
-           RETURNING id`,
-          [bookingId],
-        );
-
-  if ((updateRes.rowCount ?? 0) !== 1) {
-    const checkRes = await pool.query<{
-      status: BookingStatus;
-      proof_submitted_at: Date | null;
-      expires_at: Date | null;
-      end_at: Date;
+  await withTransaction(pool, async (client) => {
+    const targetRes = await client.query<{
+      id: string;
+      booking_group_id: string | null;
       venue_owner_id: string;
-      db_now: Date;
     }>(
-      `SELECT b.status, b.proof_submitted_at, b.expires_at, b.end_at, v.owner_id AS venue_owner_id, now() AS db_now
+      `SELECT b.id, b.booking_group_id, v.owner_id AS venue_owner_id
        FROM public.bookings b
        JOIN public.courts c ON c.id = b.court_id
        JOIN public.venues v ON v.id = c.venue_id
        WHERE b.id = $1`,
       [bookingId],
     );
-    const current = checkRes.rows[0];
-    if (!current || (actor.role === 'OWNER' && current.venue_owner_id !== actor.id)) {
+    const target = targetRes.rows[0];
+    if (!target || (actor.role === 'OWNER' && target.venue_owner_id !== actor.id)) {
       throw new BookingError(404, 'Booking not found.');
     }
-    const effective = getEffectiveBookingStatus(current, current.db_now);
-    if (effective === 'EXPIRED') {
-      throw new BookingError(410, 'This booking hold or review window has expired.');
+
+    const lockedRes = target.booking_group_id
+      ? await client.query<{
+          id: string;
+          status: BookingStatus;
+          proof_submitted_at: Date | null;
+          expires_at: Date | null;
+          end_at: Date;
+          db_now: Date;
+        }>(
+          `SELECT id, status, proof_submitted_at, expires_at, end_at, now() AS db_now
+           FROM public.bookings
+           WHERE booking_group_id = $1
+           ORDER BY start_at ASC
+           FOR UPDATE`,
+          [target.booking_group_id],
+        )
+      : await client.query<{
+          id: string;
+          status: BookingStatus;
+          proof_submitted_at: Date | null;
+          expires_at: Date | null;
+          end_at: Date;
+          db_now: Date;
+        }>(
+          `SELECT id, status, proof_submitted_at, expires_at, end_at, now() AS db_now
+           FROM public.bookings
+           WHERE id = $1
+           FOR UPDATE`,
+          [target.id],
+        );
+
+    const rows = lockedRes.rows;
+    if (rows.length === 0) {
+      throw new BookingError(404, 'Booking not found.');
     }
-    if (effective === 'PENDING' && current.proof_submitted_at === null) {
-      throw new BookingError(409, 'Payment proof has not been submitted yet.');
+
+    for (const current of rows) {
+      const effective = getEffectiveBookingStatus(current, current.db_now);
+      if (effective === 'EXPIRED') {
+        throw new BookingError(410, 'This booking hold or review window has expired.');
+      }
+      if (effective === 'PENDING' && current.proof_submitted_at === null) {
+        throw new BookingError(409, 'Payment proof has not been submitted yet.');
+      }
+      if (effective !== 'PENDING') {
+        throw new BookingError(409, `Booking cannot be approved while in status ${effective}.`);
+      }
     }
-    throw new BookingError(409, `Booking cannot be approved while in status ${effective}.`);
-  }
+
+    const ids = rows.map((r) => r.id);
+    await client.query(
+      `UPDATE public.bookings
+       SET status = 'CONFIRMED',
+           expires_at = NULL,
+           updated_at = now()
+       WHERE id = ANY($1::uuid[])`,
+      [ids],
+    );
+  });
 
   return await getBookingById(pool, bookingId, actor);
 }
@@ -834,72 +991,86 @@ export async function rejectBooking(
     throw new BookingError(422, 'Rejection reason is required.');
   }
 
-  const updateRes =
-    actor.role === 'OWNER'
-      ? await pool.query<{ id: string }>(
-          `UPDATE public.bookings b
-           SET status = 'CANCELLED',
-               expires_at = NULL,
-               rejection_reason = $2,
-               cancelled_at = now(),
-               cancelled_by = $3,
-               updated_at = now()
-           FROM public.courts c
-           JOIN public.venues v ON v.id = c.venue_id
-           WHERE b.id = $1
-             AND b.court_id = c.id
-             AND v.owner_id = $3
-             AND b.status = 'PENDING'
-             AND b.proof_submitted_at IS NOT NULL
-             AND b.expires_at > now()
-           RETURNING b.id`,
-          [bookingId, trimmedReason, actor.id],
-        )
-      : await pool.query<{ id: string }>(
-          `UPDATE public.bookings
-           SET status = 'CANCELLED',
-               expires_at = NULL,
-               rejection_reason = $2,
-               cancelled_at = now(),
-               cancelled_by = $3,
-               updated_at = now()
-           WHERE id = $1
-             AND status = 'PENDING'
-             AND proof_submitted_at IS NOT NULL
-             AND expires_at > now()
-           RETURNING id`,
-          [bookingId, trimmedReason, actor.id],
-        );
-
-  if ((updateRes.rowCount ?? 0) !== 1) {
-    const checkRes = await pool.query<{
-      status: BookingStatus;
-      proof_submitted_at: Date | null;
-      expires_at: Date | null;
-      end_at: Date;
+  await withTransaction(pool, async (client) => {
+    const targetRes = await client.query<{
+      id: string;
+      booking_group_id: string | null;
       venue_owner_id: string;
-      db_now: Date;
     }>(
-      `SELECT b.status, b.proof_submitted_at, b.expires_at, b.end_at, v.owner_id AS venue_owner_id, now() AS db_now
+      `SELECT b.id, b.booking_group_id, v.owner_id AS venue_owner_id
        FROM public.bookings b
        JOIN public.courts c ON c.id = b.court_id
        JOIN public.venues v ON v.id = c.venue_id
        WHERE b.id = $1`,
       [bookingId],
     );
-    const current = checkRes.rows[0];
-    if (!current || (actor.role === 'OWNER' && current.venue_owner_id !== actor.id)) {
+    const target = targetRes.rows[0];
+    if (!target || (actor.role === 'OWNER' && target.venue_owner_id !== actor.id)) {
       throw new BookingError(404, 'Booking not found.');
     }
-    const effective = getEffectiveBookingStatus(current, current.db_now);
-    if (effective === 'EXPIRED') {
-      throw new BookingError(410, 'This booking hold or review window has expired.');
+
+    const lockedRes = target.booking_group_id
+      ? await client.query<{
+          id: string;
+          status: BookingStatus;
+          proof_submitted_at: Date | null;
+          expires_at: Date | null;
+          end_at: Date;
+          db_now: Date;
+        }>(
+          `SELECT id, status, proof_submitted_at, expires_at, end_at, now() AS db_now
+           FROM public.bookings
+           WHERE booking_group_id = $1
+           ORDER BY start_at ASC
+           FOR UPDATE`,
+          [target.booking_group_id],
+        )
+      : await client.query<{
+          id: string;
+          status: BookingStatus;
+          proof_submitted_at: Date | null;
+          expires_at: Date | null;
+          end_at: Date;
+          db_now: Date;
+        }>(
+          `SELECT id, status, proof_submitted_at, expires_at, end_at, now() AS db_now
+           FROM public.bookings
+           WHERE id = $1
+           FOR UPDATE`,
+          [target.id],
+        );
+
+    const rows = lockedRes.rows;
+    if (rows.length === 0) {
+      throw new BookingError(404, 'Booking not found.');
     }
-    if (effective === 'PENDING' && current.proof_submitted_at === null) {
-      throw new BookingError(409, 'Payment proof has not been submitted yet.');
+
+    for (const current of rows) {
+      const effective = getEffectiveBookingStatus(current, current.db_now);
+      if (effective === 'EXPIRED') {
+        throw new BookingError(410, 'This booking hold or review window has expired.');
+      }
+      if (effective === 'PENDING' && current.proof_submitted_at === null) {
+        throw new BookingError(409, 'Payment proof has not been submitted yet.');
+      }
+      if (effective !== 'PENDING') {
+        throw new BookingError(409, `Booking cannot be rejected while in status ${effective}.`);
+      }
     }
-    throw new BookingError(409, `Booking cannot be rejected while in status ${effective}.`);
-  }
+
+    const ids = rows.map((r) => r.id);
+    await client.query(
+      `UPDATE public.bookings
+       SET status = 'CANCELLED',
+           expires_at = NULL,
+           rejection_reason = $2,
+           cancelled_at = now(),
+           cancelled_by = $3,
+           updated_at = now()
+       WHERE id = ANY($1::uuid[])`,
+      [ids, trimmedReason, actor.id],
+    );
+  });
 
   return await getBookingById(pool, bookingId, actor);
 }
@@ -909,71 +1080,10 @@ export async function cancelBooking(
   bookingId: string,
   actor: { id: string; role: Role },
 ): Promise<BookingDetailResult> {
-  const updateRes =
-    actor.role === 'BOOKER'
-      ? await pool.query<{ id: string }>(
-          `UPDATE public.bookings b
-           SET status = 'CANCELLED',
-               expires_at = NULL,
-               cancelled_at = now(),
-               cancelled_by = $2,
-               updated_at = now()
-           WHERE b.id = $1
-             AND b.user_id = $2
-             AND (
-               (b.status = 'PENDING' AND b.expires_at > now())
-               OR (
-                 b.status = 'CONFIRMED'
-                 AND b.end_at > now()
-                 AND now() <= b.start_at - (
-                   (SELECT s.cancel_cutoff_hours
-                    FROM public.courts c
-                    JOIN public.venue_settings s ON s.venue_id = c.venue_id
-                    WHERE c.id = b.court_id) * interval '1 hour'
-                 )
-               )
-             )
-           RETURNING b.id`,
-          [bookingId, actor.id],
-        )
-      : actor.role === 'OWNER'
-        ? await pool.query<{ id: string }>(
-            `UPDATE public.bookings b
-             SET status = 'CANCELLED',
-                 expires_at = NULL,
-                 cancelled_at = now(),
-                 cancelled_by = $2,
-                 updated_at = now()
-             FROM public.courts c
-             JOIN public.venues v ON v.id = c.venue_id
-             WHERE b.id = $1
-               AND b.court_id = c.id
-               AND v.owner_id = $2
-               AND (
-                 (b.status = 'PENDING' AND b.expires_at > now())
-                 OR (b.status = 'CONFIRMED' AND b.end_at > now())
-               )
-             RETURNING b.id`,
-            [bookingId, actor.id],
-          )
-        : await pool.query<{ id: string }>(
-            `UPDATE public.bookings b
-             SET status = 'CANCELLED',
-                 expires_at = NULL,
-                 cancelled_at = now(),
-                 cancelled_by = $2,
-                 updated_at = now()
-             WHERE b.id = $1
-               AND (
-                 (b.status = 'PENDING' AND b.expires_at > now())
-                 OR (b.status = 'CONFIRMED' AND b.end_at > now())
-               )
-             RETURNING b.id`,
-            [bookingId, actor.id],
-          );
-
-  if ((updateRes.rowCount ?? 0) !== 1) {
-    const checkRes = await pool.query<{
+  await withTransaction(pool, async (client) => {
+    const targetRes = await client.query<{
+      id: string;
+      booking_group_id: string | null;
       user_id: string | null;
       venue_owner_id: string;
       status: BookingStatus;
@@ -984,6 +1094,8 @@ export async function cancelBooking(
       db_now: Date;
     }>(
       `SELECT
+         b.id,
+         b.booking_group_id,
          b.user_id,
          v.owner_id AS venue_owner_id,
          b.status,
@@ -999,26 +1111,95 @@ export async function cancelBooking(
        WHERE b.id = $1`,
       [bookingId],
     );
-    const current = checkRes.rows[0];
+    const target = targetRes.rows[0];
     if (
-      !current ||
-      (actor.role === 'BOOKER' && current.user_id !== actor.id) ||
-      (actor.role === 'OWNER' && current.venue_owner_id !== actor.id)
+      !target ||
+      (actor.role === 'BOOKER' && target.user_id !== actor.id) ||
+      (actor.role === 'OWNER' && target.venue_owner_id !== actor.id)
     ) {
       throw new BookingError(404, 'Booking not found.');
     }
-    const effective = getEffectiveBookingStatus(current, current.db_now);
-    if (effective === 'CONFIRMED' && actor.role === 'BOOKER') {
+
+    const effectiveTarget = getEffectiveBookingStatus(target, target.db_now);
+    const cancelWholeGroup =
+      target.booking_group_id !== null &&
+      (actor.role === 'BOOKER' || effectiveTarget === 'PENDING');
+
+    const lockedRes = cancelWholeGroup
+      ? await client.query<{
+          id: string;
+          status: BookingStatus;
+          start_at: Date;
+          end_at: Date;
+          expires_at: Date | null;
+          db_now: Date;
+        }>(
+          `SELECT id, status, start_at, end_at, expires_at, now() AS db_now
+           FROM public.bookings
+           WHERE booking_group_id = $1
+           ORDER BY start_at ASC
+           FOR UPDATE`,
+          [target.booking_group_id],
+        )
+      : await client.query<{
+          id: string;
+          status: BookingStatus;
+          start_at: Date;
+          end_at: Date;
+          expires_at: Date | null;
+          db_now: Date;
+        }>(
+          `SELECT id, status, start_at, end_at, expires_at, now() AS db_now
+           FROM public.bookings
+           WHERE id = $1
+           FOR UPDATE`,
+          [target.id],
+        );
+
+    const rows = lockedRes.rows;
+    if (rows.length === 0) {
+      throw new BookingError(404, 'Booking not found.');
+    }
+
+    const earliestStartAt = rows[0].start_at;
+    const dbNow = rows[0].db_now;
+
+    for (const current of rows) {
+      const effective = getEffectiveBookingStatus(current, dbNow);
+      if (effective === 'PENDING') {
+        continue;
+      }
+      if (effective === 'CONFIRMED') {
+        if (
+          actor.role === 'BOOKER' &&
+          dbNow.getTime() >
+            earliestStartAt.getTime() - target.cancel_cutoff_hours * 60 * 60 * 1000
+        ) {
+          throw new BookingError(
+            422,
+            `Bookings can only be cancelled at least ${target.cancel_cutoff_hours} hours before start time.`,
+          );
+        }
+        continue;
+      }
       throw new BookingError(
-        422,
-        `Bookings can only be cancelled at least ${current.cancel_cutoff_hours} hours before start time.`,
+        409,
+        `Booking is already ${effective.toLowerCase()} and cannot be cancelled.`,
       );
     }
-    throw new BookingError(
-      409,
-      `Booking is already ${effective.toLowerCase()} and cannot be cancelled.`,
+
+    const ids = rows.map((r) => r.id);
+    await client.query(
+      `UPDATE public.bookings
+       SET status = 'CANCELLED',
+           expires_at = NULL,
+           cancelled_at = now(),
+           cancelled_by = $2,
+           updated_at = now()
+       WHERE id = ANY($1::uuid[])`,
+      [ids, actor.id],
     );
-  }
+  });
 
   return await getBookingById(pool, bookingId, actor);
 }

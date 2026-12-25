@@ -75,3 +75,15 @@
   - Ownership is derived strictly from the logged-in user (never client `owner_id`/`venue_id`).
   - Every management endpoint is tested: `OWNER A` gets `404` on `OWNER B`'s record, `BOOKER` gets `403`, Guest gets `401`, and `ADMIN` succeeds on all venues.
   - Per-venue settings (timezone, hours, cutoffs, payment instructions) and duplicate court names across venues work independently.
+
+## Split-Hour Booking (`.agents/plans/split-hours.md`)
+- Goal: Allow bookers to pick non-consecutive open hours on one court and one date in a single checkout session (`0005_split_hour_bookings.sql` adding nullable `bookings.booking_group_id` + index), with adjacent hours merged server-side, transactional all-or-nothing creation, single-hold counting, group-level proof/approve/reject/expiry/`BOOKER` cancel, per-row `OWNER`/`ADMIN` cancel/no-show/`COMPLETED` once `CONFIRMED`, and grouped UI views.
+- Depends on: Multi-Owner Venues.
+- Done when:
+  - Single consecutive booking works identically with `booking_group_id = NULL`.
+  - Split blocks share one `booking_group_id`, count as 1 pending hold toward `max_pending_per_user`, and leave gap hours open and bookable by others.
+  - One conflicting block rolls back all blocks (`409` naming the conflicting block); simultaneous overlapping requests yield 1×`201` + 1×`409`.
+  - Over-max total hours, past/cutoff, out-of-window, cross-date, and overlapping payload blocks return `422`.
+  - Idempotency key replays identical block sets (`200`) and rejects mismatches (`422`).
+  - Proof upload, approve, reject, expiry, and `BOOKER` cancel (earliest-block cutoff) apply to the whole group; once `CONFIRMED`, `OWNER`/`ADMIN` cancel, no-show, and `COMPLETED` act per row.
+  - Guest `401`, `BOOKER` `403`, other owner `404`, and UTC-midnight timezone edge pass on real `pickle_test` PostgreSQL.

@@ -5,16 +5,16 @@ All views share the Tailwind CSS v4 Pickle Court portal shell: sticky forest-gre
 
 - **Visitor** (public — top bar only, no sidebar): `Availability` (`/`), `Sign in` (`/login`), `Register` (`/register`). Date picker; one column per active court across all owners; slot states open (`Open`) / held (`Held`) / booked (displayed as `Reserved`) / blocked (`Blocked`); syncs `?venueId=&date=` (preserving date across venue switches with automatic fallback if out of window); auto-refreshes silently on focus, visibility change, booking/staff mutations (`BroadcastChannel` + in-tab event), and 30s visible polling; zero booker/owner PII; scrolls horizontally on mobile.
 - **Booker** (`BOOKER` — sidebar: `Book a Court`, `My Bookings`, `Logout`):
-  - **Book a Court** (`/`): pick consecutive open hours on one court.
-  - **Booking confirm** (`/book`): court, venue time, server price.
-  - **Hold/status** (`/bookings/:id`): countdown from server `expires_at`, image preview + explicit confirmation step before one-time proof upload (JPEG/PNG/WebP, max 5 MB), then `"awaiting review"` (status only; no proof file endpoint).
-  - **My Bookings** (`/my-bookings`): upcoming and past; cancel shown only when `can_cancel` is true.
+  - **Book a Court** (`/`): pick any open, non-past hours on one court and date (non-consecutive split hours allowed); adjacent selections merge into blocks (`06:00–08:00, 10:00–12:00`); clicking another court prompts to switch & clear.
+  - **Booking confirm** (`/book`): court, venue time (merged split ranges), total hours, server price, pre-submit availability and max-hours check.
+  - **Hold/status** (`/bookings/:id`): all blocks in a group (if split), combined total, countdown from server `expires_at`, image preview + explicit confirmation step before one-time proof upload (JPEG/PNG/WebP, max 5 MB), then `"awaiting review"` (status only; no proof file endpoint).
+  - **My Bookings** (`/my-bookings`): upcoming and past (grouped by `booking_group_id` showing split ranges & combined total); cancel shown only when `can_cancel` is true (checked against earliest block).
 - **Owner** (`OWNER` — sidebar: `Dashboard`, `Bookings`, `My Venue`, `Courts`, `Payments`, `Settings`, `Logout`):
   - **Dashboard** (`/owner/dashboard`): 4 real-data cards (`today's bookings`, `pending payment reviews`, `today's court occupancy`, `this month's booking value` labeled `"Booking value"`), `today's schedule`, `payment reviews waiting` (oldest first with link to review), and quick actions (`Add walk-in`, `Block slot`, `Manage courts`) — own venue only for `OWNER`, all venues for `ADMIN`.
-  - **Bookings** (`/owner/bookings`): filters, pagination, walk-in form, maintenance block form, cancel, no-show (own venue only).
+  - **Bookings** (`/owner/bookings`): filters, pagination, walk-in form, maintenance block form, cancel, no-show (own venue only; grouped visually when sharing `booking_group_id` with per-row Cancel/No-show once `CONFIRMED`).
   - **My Venue** (`/owner/venue`): owner's single venue card (`name`, `location`, `payment_instructions`, court count, hourly rate range) with working buttons `Edit` (`/owner/settings`), `Courts` (`/owner/courts`), `Availability` (`/`), and `Bookings` (`/owner/bookings`). One venue per owner in MVP — no `Add Venue` or `Delete Venue`.
   - **Courts** (`/owner/courts`): add, edit, rate, deactivate, reactivate (own venue only).
-  - **Payments** (`/owner/payments`): proof review queue, Express-streamed proof preview, approve, reject with required reason (own venue only).
+  - **Payments** (`/owner/payments`): proof review queue (grouped into one review item per `booking_group_id` with combined total & single Approve/Reject), Express-streamed proof preview, approve, reject with required reason (own venue only).
   - **Settings** (`/owner/settings`): edit own venue's hours, timezone, currency, cutoffs, hold/review timers, and proof-required toggle.
 - **Admin** (`ADMIN` — same 6 Owner sidebar pages across all venues with venue selector, plus `Users`, `Logout`):
   - **Users** (`/admin/owners`): list, create (`OWNER` + venue + default settings), disable, and re-enable `OWNER` accounts.
@@ -40,12 +40,12 @@ On conflict: show "slot just taken" and refresh the grid.
 | GET | /api/auth/me | BOOKER, OWNER, ADMIN | returns only id, name, email, role; checks active session family and is_active |
 | GET | /api/venues | Public | active venues (id, name, location); zero owner PII |
 | GET | /api/courts?venue_id= | Public | active only (optional venue_id filter); includes venue name/location, zero owner PII |
-| GET | /api/availability?venue_id=&date= | Public | bad or out-of-window date; evaluated in the selected venue's timezone and hours; sets `Cache-Control: no-store`; API slot state `'booked'` is displayed as `"Reserved"` in the UI |
-| POST | /api/bookings | BOOKER | 409 overlap; 422 rule break; inactive court; evaluated against court's venue settings; repeat idempotency_key (same court/times returns original booking with 200; different details returns 422); OWNER/ADMIN get 403 |
-| GET | /api/bookings/mine | BOOKER | own rows only |
-| GET | /api/bookings/:id | BOOKER (own), OWNER (own venue), ADMIN | 404 for another booker's booking or another owner's venue; includes venue payment instructions |
-| POST | /api/bookings/:id/proof | BOOKER (own) | 410 expired; 409 already submitted (atomic, allowed once); file type and size; private Supabase Storage upload via Express only; 404 for another booker's booking |
-| POST | /api/bookings/:id/cancel | BOOKER (own), OWNER (own venue), ADMIN | cutoff (BOOKER only, per venue); already final (including overdue PENDING or ended CONFIRMED via DB time); 404 for another owner's venue |
+| GET | /api/availability?venue_id=&date= | Public | bad or out-of-window date; evaluated in the selected venue's timezone and hours; sets `Cache-Control: no-store`; includes `server_now`; API slot state `'booked'` is displayed as `"Reserved"` in the UI |
+| POST | /api/bookings | BOOKER | accepts legacy `{ court_id, start_at, end_at }` or `{ court_id, blocks: [{ start_at, end_at }] }`; merges touching blocks; 1 block leaves `booking_group_id = NULL`, 2+ blocks share one `booking_group_id` (all-or-nothing transaction; `409` names conflicting block); group counts as 1 pending hold; total hours `<= max_hours_per_booking`; 422 rule/overlap/cross-date break; repeat idempotency_key (same court/sorted blocks returns 200; different returns 422); returns `{ booking, bookings, booking_group_id, group_total_price, group_total_hours, replayed, ... }`; OWNER/ADMIN get 403 |
+| GET | /api/bookings/mine | BOOKER | own rows only (includes `booking_group_id`; grouped `can_cancel` uses earliest block) |
+| GET | /api/bookings/:id | BOOKER (own), OWNER (own venue), ADMIN | 404 for another booker's booking or another owner's venue; includes venue payment instructions and all sibling `bookings` when grouped |
+| POST | /api/bookings/:id/proof | BOOKER (own) | 410 expired; 409 already submitted (atomic, allowed once; updates whole group with review deadline capped at earliest block start); file type and size; private Supabase Storage upload via Express only; 404 for another booker's booking |
+| POST | /api/bookings/:id/cancel | BOOKER (own), OWNER (own venue), ADMIN | `BOOKER` (and staff on `PENDING`) cancels whole group using earliest block cutoff; once `CONFIRMED`, `OWNER`/`ADMIN` cancel acts per row; already final returns 409; 404 for another owner's venue |
 | GET, PATCH | /api/owner/venue | OWNER (own venue), ADMIN (?venue_id=) | ownership derived from logged-in user (never client owner_id/venue_id); updates name, location, payment_instructions |
 | GET | /api/owner/venues | OWNER (own venue only), ADMIN (all) | lists managed venues |
 | PATCH | /api/owner/venues/:id | OWNER (own only), ADMIN (all) | 404 on another owner's venue |

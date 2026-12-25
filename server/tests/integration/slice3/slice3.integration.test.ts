@@ -186,6 +186,12 @@ describe('Slice 3 Booker Booking, Hold Expiry, Proof Upload & My Bookings (real 
     );
     await pool.query(multiOwnerRaw.split('-- Down Migration')[0]);
 
+    const splitHoursRaw = await readFile(
+      resolve(__dirname, '../../../db/migrations/0005_split_hour_bookings.sql'),
+      'utf8',
+    );
+    await pool.query(splitHoursRaw.split('-- Down Migration')[0]);
+
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');
     tomorrowDate = addDaysToDateString(
       getVenueLocalParts(nowRes.rows[0].db_now, 'Asia/Manila').date,

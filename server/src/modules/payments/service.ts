@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
+import { withTransaction } from '../../lib/db.js';
 import {
   MAX_PROOF_BYTES,
   detectImageType,
@@ -32,6 +33,7 @@ export interface SubmitPaymentProofInput {
 
 export interface SubmitPaymentProofResult {
   booking: SafeBookingView;
+  bookings: SafeBookingView[];
   server_now: string;
 }
 
@@ -60,9 +62,10 @@ export async function submitPaymentProof(
     );
   }
 
-  // Pre-check ownership and state before uploading to storage to avoid unnecessary uploads.
+  // Pre-check ownership and state (entire group if grouped) before uploading to storage.
   const preRes = await pool.query<{
     id: string;
+    booking_group_id: string | null;
     user_id: string | null;
     status: BookingStatus;
     proof_submitted_at: Date | null;
@@ -70,6 +73,7 @@ export async function submitPaymentProof(
   }>(
     `SELECT
        id,
+       booking_group_id,
        user_id,
        status,
        proof_submitted_at,
@@ -82,14 +86,43 @@ export async function submitPaymentProof(
   if (!pre || pre.user_id !== actor.id) {
     throw new BookingError(404, 'Booking not found.');
   }
-  if (pre.proof_submitted_at !== null) {
-    throw new BookingError(409, 'Payment proof has already been submitted for this booking.');
-  }
-  if (pre.status === 'EXPIRED' || (pre.status === 'PENDING' && pre.is_expired)) {
-    throw new BookingError(410, 'This booking hold has expired.');
-  }
-  if (pre.status !== 'PENDING') {
-    throw new BookingError(409, 'Payment proof can only be uploaded for pending bookings.');
+
+  const preGroupRows = pre.booking_group_id
+    ? (
+        await pool.query<{
+          id: string;
+          user_id: string | null;
+          status: BookingStatus;
+          proof_submitted_at: Date | null;
+          is_expired: boolean;
+        }>(
+          `SELECT
+             id,
+             user_id,
+             status,
+             proof_submitted_at,
+             (expires_at IS NOT NULL AND expires_at <= now()) AS is_expired
+           FROM public.bookings
+           WHERE booking_group_id = $1
+           ORDER BY start_at ASC`,
+          [pre.booking_group_id],
+        )
+      ).rows
+    : [pre];
+
+  for (const row of preGroupRows) {
+    if (row.user_id !== actor.id) {
+      throw new BookingError(404, 'Booking not found.');
+    }
+    if (row.proof_submitted_at !== null) {
+      throw new BookingError(409, 'Payment proof has already been submitted for this booking.');
+    }
+    if (row.status === 'EXPIRED' || (row.status === 'PENDING' && row.is_expired)) {
+      throw new BookingError(410, 'This booking hold has expired.');
+    }
+    if (row.status !== 'PENDING') {
+      throw new BookingError(409, 'Payment proof can only be uploaded for pending bookings.');
+    }
   }
 
   const objectKey = `proofs/${randomUUID()}.${detected.ext}`;
@@ -100,70 +133,123 @@ export async function submitPaymentProof(
     data: input.fileBuffer,
   });
 
-  // Atomic one-time update using DB time: stops 15-min timer, starts review window capped at slot start.
-  const updateRes = await pool.query<{ id: string }>(
-    `UPDATE public.bookings b
-     SET proof_file_key = $2,
-         payment_reference = $3,
-         proof_submitted_at = now(),
-         expires_at = LEAST(
-           now() + (
-             (SELECT s.review_window_hours
-              FROM public.courts c
-              JOIN public.venue_settings s ON s.venue_id = c.venue_id
-              WHERE c.id = b.court_id) * interval '1 hour'
-           ),
-           b.start_at
-         ),
-         updated_at = now()
-     WHERE b.id = $1
-       AND b.user_id = $4
-       AND b.status = 'PENDING'
-       AND b.proof_submitted_at IS NULL
-       AND b.expires_at > now()
-     RETURNING b.id`,
-    [input.bookingId, objectKey, input.paymentReference, actor.id],
-  );
+  // Atomic one-time update using DB time: updates the whole group (if grouped) and caps review window at earliest block start.
+  try {
+    await withTransaction(pool, async (client) => {
+      const targetRes = await client.query<{
+        id: string;
+        booking_group_id: string | null;
+        court_id: string;
+        user_id: string | null;
+      }>(
+        `SELECT id, booking_group_id, court_id, user_id FROM public.bookings WHERE id = $1`,
+        [input.bookingId],
+      );
+      const target = targetRes.rows[0];
+      if (!target || target.user_id !== actor.id) {
+        throw new BookingError(404, 'Booking not found.');
+      }
 
-  if ((updateRes.rowCount ?? 0) !== 1) {
+      const lockedRows = (
+        target.booking_group_id
+          ? await client.query<{
+              id: string;
+              user_id: string | null;
+              status: BookingStatus;
+              start_at: Date;
+              proof_submitted_at: Date | null;
+              is_expired: boolean;
+            }>(
+              `SELECT
+                 id,
+                 user_id,
+                 status,
+                 start_at,
+                 proof_submitted_at,
+                 (expires_at IS NOT NULL AND expires_at <= now()) AS is_expired
+               FROM public.bookings
+               WHERE booking_group_id = $1
+               ORDER BY start_at ASC
+               FOR UPDATE`,
+              [target.booking_group_id],
+            )
+          : await client.query<{
+              id: string;
+              user_id: string | null;
+              status: BookingStatus;
+              start_at: Date;
+              proof_submitted_at: Date | null;
+              is_expired: boolean;
+            }>(
+              `SELECT
+                 id,
+                 user_id,
+                 status,
+                 start_at,
+                 proof_submitted_at,
+                 (expires_at IS NOT NULL AND expires_at <= now()) AS is_expired
+               FROM public.bookings
+               WHERE id = $1
+               FOR UPDATE`,
+              [target.id],
+            )
+      ).rows;
+
+      if (lockedRows.length === 0) {
+        throw new BookingError(404, 'Booking not found.');
+      }
+
+      for (const row of lockedRows) {
+        if (row.user_id !== actor.id) {
+          throw new BookingError(404, 'Booking not found.');
+        }
+        if (row.proof_submitted_at !== null) {
+          throw new BookingError(409, 'Payment proof has already been submitted for this booking.');
+        }
+        if (row.status === 'EXPIRED' || (row.status === 'PENDING' && row.is_expired)) {
+          throw new BookingError(410, 'This booking hold has expired.');
+        }
+        if (row.status !== 'PENDING') {
+          throw new BookingError(409, 'Payment proof can only be uploaded for pending bookings.');
+        }
+      }
+
+      const earliestStartAt = lockedRows[0].start_at;
+      const ids = lockedRows.map((r) => r.id);
+
+      await client.query(
+        `UPDATE public.bookings b
+         SET proof_file_key = $2,
+             payment_reference = $3,
+             proof_submitted_at = now(),
+             expires_at = LEAST(
+               now() + (
+                 (SELECT s.review_window_hours
+                  FROM public.courts c
+                  JOIN public.venue_settings s ON s.venue_id = c.venue_id
+                  WHERE c.id = b.court_id) * interval '1 hour'
+               ),
+               $4::timestamptz
+             ),
+             updated_at = now()
+         WHERE b.id = ANY($1::uuid[])`,
+        [ids, objectKey, input.paymentReference, earliestStartAt],
+      );
+    });
+  } catch (err) {
     // Lost a race or hold expired mid-upload: clean up the orphan object.
     try {
       await storage.deleteProof(objectKey);
     } catch {
       // Best-effort cleanup; never hide the domain error.
     }
-
-    const postRes = await pool.query<{
-      user_id: string | null;
-      status: BookingStatus;
-      proof_submitted_at: Date | null;
-      is_expired: boolean;
-    }>(
-      `SELECT
-         user_id,
-         status,
-         proof_submitted_at,
-         (expires_at IS NOT NULL AND expires_at <= now()) AS is_expired
-       FROM public.bookings
-       WHERE id = $1`,
-      [input.bookingId],
-    );
-    const post = postRes.rows[0];
-    if (!post || post.user_id !== actor.id) {
-      throw new BookingError(404, 'Booking not found.');
-    }
-    if (post.proof_submitted_at !== null) {
-      throw new BookingError(409, 'Payment proof has already been submitted for this booking.');
-    }
-    if (post.status === 'EXPIRED' || (post.status === 'PENDING' && post.is_expired)) {
-      throw new BookingError(410, 'This booking hold has expired.');
-    }
-    throw new BookingError(409, 'Payment proof can only be uploaded for pending bookings.');
+    throw err;
   }
 
   const detail = await getBookingById(pool, input.bookingId, actor);
   return {
     booking: detail.booking,
+    bookings: detail.bookings,
     server_now: detail.server_now,
   };
 }

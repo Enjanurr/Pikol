@@ -88,6 +88,7 @@ describe('Multi-Owner Venues migration safety, isolation, admin writes, disabled
   let slice1UpSql: string;
   let slice6UpSql: string;
   let multiOwnerUpSql: string;
+  let splitHoursUpSql: string;
 
   async function resetToPre0004Schema() {
     await pool.query(
@@ -101,6 +102,7 @@ describe('Multi-Owner Venues migration safety, isolation, admin writes, disabled
   async function resetTo0004Schema() {
     await resetToPre0004Schema();
     await pool.query(multiOwnerUpSql);
+    await pool.query(splitHoursUpSql);
   }
 
   async function loginAs(email: string, password: string): Promise<{ cookie: string; userId: string }> {
@@ -169,6 +171,9 @@ describe('Multi-Owner Venues migration safety, isolation, admin writes, disabled
     ).split('-- Down Migration')[0];
     multiOwnerUpSql = (
       await readFile(resolve(__dirname, '../../../db/migrations/0004_multi_owner_venues.sql'), 'utf8')
+    ).split('-- Down Migration')[0];
+    splitHoursUpSql = (
+      await readFile(resolve(__dirname, '../../../db/migrations/0005_split_hour_bookings.sql'), 'utf8')
     ).split('-- Down Migration')[0];
 
     const nowRes = await pool.query<{ db_now: Date }>('SELECT now() AS db_now');

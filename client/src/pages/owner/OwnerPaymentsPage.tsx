@@ -7,8 +7,10 @@ import {
   approveOwnerBooking,
   fetchOwnerBookings,
   fetchOwnerProofBlob,
-  formatVenueRange,
+  formatMergedRanges,
+  groupBookingsByGroupId,
   rejectOwnerBooking,
+  type GroupedBookings,
   type OwnerBookingsResponse,
   type OwnerBookingView,
 } from '../../lib/booking-api';
@@ -28,7 +30,7 @@ export function OwnerPaymentsPage() {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const [selected, setSelected] = useState<OwnerBookingView | null>(null);
+  const [selected, setSelected] = useState<GroupedBookings<OwnerBookingView> | null>(null);
   const [proofUrl, setProofUrl] = useState<string | null>(null);
   const [proofLoading, setProofLoading] = useState(false);
   const [proofError, setProofError] = useState<string | null>(null);
@@ -76,7 +78,7 @@ export function OwnerPaymentsPage() {
     setRejectReason('');
     setModalError(null);
 
-    void fetchOwnerProofBlob(selected.id)
+    void fetchOwnerProofBlob(selected.primary.id)
       .then((blob) => {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
@@ -107,8 +109,12 @@ export function OwnerPaymentsPage() {
     setActionError(null);
     setActionNotice(null);
     try {
-      await approveOwnerBooking(selected.id);
-      setActionNotice(`Approved payment for ${selected.court_name}.`);
+      await approveOwnerBooking(selected.primary.id);
+      setActionNotice(
+        selected.items.length > 1
+          ? `Approved payment for ${selected.primary.court_name} (${selected.items.length} split blocks).`
+          : `Approved payment for ${selected.primary.court_name}.`,
+      );
       setSelected(null);
       await loadQueue();
     } catch (err) {
@@ -139,8 +145,12 @@ export function OwnerPaymentsPage() {
     setActionError(null);
     setActionNotice(null);
     try {
-      await rejectOwnerBooking(selected.id, trimmed);
-      setActionNotice(`Rejected payment for ${selected.court_name}. The slot is open again.`);
+      await rejectOwnerBooking(selected.primary.id, trimmed);
+      setActionNotice(
+        selected.items.length > 1
+          ? `Rejected payment for ${selected.primary.court_name} (${selected.items.length} split blocks). All slots are open again.`
+          : `Rejected payment for ${selected.primary.court_name}. The slot is open again.`,
+      );
       setSelected(null);
       setRejectReason('');
       await loadQueue();
@@ -159,6 +169,7 @@ export function OwnerPaymentsPage() {
   };
 
   const bookings = data?.bookings ?? [];
+  const reviewGroups = groupBookingsByGroupId(bookings);
 
   return (
     <section className="space-y-5">
@@ -188,7 +199,7 @@ export function OwnerPaymentsPage() {
         <div className={`${CARD_CLASS} p-8 text-center`} aria-busy="true">
           <p className="m-0 text-sm text-ink-muted">Loading payment proofs...</p>
         </div>
-      ) : bookings.length === 0 ? (
+      ) : reviewGroups.length === 0 ? (
         <div className={`${CARD_CLASS} p-8 text-center`}>
           <p className="m-0 text-base font-semibold text-ink">All caught up</p>
           <p className="mt-1.5 text-sm text-ink-muted">
@@ -198,49 +209,54 @@ export function OwnerPaymentsPage() {
       ) : (
         <div className={`${CARD_CLASS} p-5 sm:p-6`}>
           <div className="space-y-3 md:hidden">
-            {bookings.map((booking) => (
-              <article
-                key={booking.id}
-                className="space-y-3 rounded-xl border border-border bg-surface-subtle/50 p-4"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="font-display text-base font-bold text-ink">
-                      {booking.court_name}
-                    </div>
-                    <div className="text-xs text-ink-muted">
-                      {booking.booker_name ?? 'Unknown'}
-                    </div>
-                  </div>
-                  <div className="font-display text-base font-bold text-brand tabular-nums whitespace-nowrap">
-                    {data!.currency} {booking.total_price}
-                  </div>
-                </div>
-
-                <div className="space-y-1 text-sm text-ink-secondary">
-                  <div className="tabular-nums">
-                    {formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}
-                  </div>
-                  <div>Reference: {booking.payment_reference ?? 'None'}</div>
-                  <div className="text-xs text-ink-muted">
-                    Deadline:{' '}
-                    {booking.expires_at ? new Date(booking.expires_at).toLocaleString() : '—'}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  className={`${BTN_PRIMARY} w-full`}
-                  onClick={() => {
-                    setActionError(null);
-                    setActionNotice(null);
-                    setSelected(booking);
-                  }}
+            {reviewGroups.map((group) => {
+              const booking = group.primary;
+              const isSplit = group.items.length > 1;
+              return (
+                <article
+                  key={group.key}
+                  className="space-y-3 rounded-xl border border-border bg-surface-subtle/50 p-4"
                 >
-                  Review proof
-                </button>
-              </article>
-            ))}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-display text-base font-bold text-ink">
+                        {booking.court_name}
+                      </div>
+                      <div className="text-xs text-ink-muted">
+                        {booking.booker_name ?? 'Unknown'}
+                        {isSplit ? ` · Split (${group.items.length} blocks)` : ''}
+                      </div>
+                    </div>
+                    <div className="font-display text-base font-bold text-brand tabular-nums whitespace-nowrap">
+                      {data!.currency} {group.totalPrice}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 text-sm text-ink-secondary">
+                    <div className="tabular-nums">
+                      {formatMergedRanges(group.items, data!.timezone)}
+                    </div>
+                    <div>Reference: {booking.payment_reference ?? 'None'}</div>
+                    <div className="text-xs text-ink-muted">
+                      Deadline:{' '}
+                      {booking.expires_at ? new Date(booking.expires_at).toLocaleString() : '—'}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`${BTN_PRIMARY} w-full`}
+                    onClick={() => {
+                      setActionError(null);
+                      setActionNotice(null);
+                      setSelected(group);
+                    }}
+                  >
+                    Review proof
+                  </button>
+                </article>
+              );
+            })}
           </div>
 
           <div className="hidden overflow-x-auto rounded-lg border border-border md:block">
@@ -271,44 +287,55 @@ export function OwnerPaymentsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/80">
-                {bookings.map((booking) => (
-                  <tr key={booking.id} className="hover:bg-surface-subtle/50">
-                    <td className="px-4 py-3.5 font-medium text-ink whitespace-nowrap">
-                      {booking.court_name}
-                    </td>
-                    <td className="px-4 py-3.5 text-ink-secondary tabular-nums whitespace-nowrap">
-                      {formatVenueRange(booking.start_at, booking.end_at, data!.timezone)}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="font-medium text-ink">{booking.booker_name ?? 'Unknown'}</div>
-                      {booking.booker_email && (
-                        <div className="text-xs text-ink-muted">{booking.booker_email}</div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5 font-semibold text-ink tabular-nums whitespace-nowrap">
-                      {data!.currency} {booking.total_price}
-                    </td>
-                    <td className="px-4 py-3.5 text-ink-secondary">
-                      {booking.payment_reference ?? '—'}
-                    </td>
-                    <td className="px-4 py-3.5 text-xs text-ink-muted tabular-nums whitespace-nowrap">
-                      {booking.expires_at ? new Date(booking.expires_at).toLocaleString() : '—'}
-                    </td>
-                    <td className="px-4 py-3.5 text-right">
-                      <button
-                        type="button"
-                        className={BTN_PRIMARY}
-                        onClick={() => {
-                          setActionError(null);
-                          setActionNotice(null);
-                          setSelected(booking);
-                        }}
-                      >
-                        Review proof
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {reviewGroups.map((group) => {
+                  const booking = group.primary;
+                  const isSplit = group.items.length > 1;
+                  return (
+                    <tr key={group.key} className="hover:bg-surface-subtle/50">
+                      <td className="px-4 py-3.5 font-medium text-ink whitespace-nowrap">
+                        <div>{booking.court_name}</div>
+                        {isSplit && (
+                          <div className="text-xs font-normal text-brand">
+                            Split ({group.items.length} blocks)
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 text-ink-secondary tabular-nums whitespace-nowrap">
+                        {formatMergedRanges(group.items, data!.timezone)}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="font-medium text-ink">
+                          {booking.booker_name ?? 'Unknown'}
+                        </div>
+                        {booking.booker_email && (
+                          <div className="text-xs text-ink-muted">{booking.booker_email}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 font-semibold text-ink tabular-nums whitespace-nowrap">
+                        {data!.currency} {group.totalPrice}
+                      </td>
+                      <td className="px-4 py-3.5 text-ink-secondary">
+                        {booking.payment_reference ?? '—'}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-ink-muted tabular-nums whitespace-nowrap">
+                        {booking.expires_at ? new Date(booking.expires_at).toLocaleString() : '—'}
+                      </td>
+                      <td className="px-4 py-3.5 text-right">
+                        <button
+                          type="button"
+                          className={BTN_PRIMARY}
+                          onClick={() => {
+                            setActionError(null);
+                            setActionNotice(null);
+                            setSelected(group);
+                          }}
+                        >
+                          Review proof
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -319,7 +346,9 @@ export function OwnerPaymentsPage() {
         open={Boolean(selected)}
         title="Review payment proof"
         subtitle={
-          selected ? `${selected.court_name} — ${selected.booker_name ?? 'Player'}` : undefined
+          selected
+            ? `${selected.primary.court_name} — ${selected.primary.booker_name ?? 'Player'}${selected.items.length > 1 ? ` (Split: ${selected.items.length} blocks)` : ''}`
+            : undefined
         }
         size="xl"
         busy={submitting}
@@ -335,38 +364,40 @@ export function OwnerPaymentsPage() {
                   <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
                     <dt className="text-ink-muted">Court</dt>
                     <dd className="m-0 font-medium text-ink sm:text-right">
-                      {selected.court_name} ({selected.court_type})
+                      {selected.primary.court_name} ({selected.primary.court_type})
                     </dd>
                   </div>
                   <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
                     <dt className="text-ink-muted">Schedule</dt>
                     <dd className="m-0 font-medium text-ink tabular-nums sm:text-right">
-                      {formatVenueRange(selected.start_at, selected.end_at, data.timezone)}
+                      {formatMergedRanges(selected.items, data.timezone)}
                     </dd>
                   </div>
                   <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
                     <dt className="text-ink-muted">Player</dt>
                     <dd className="m-0 font-medium text-ink sm:text-right">
-                      {selected.booker_name ?? 'Unknown'}
-                      {selected.booker_email ? ` (${selected.booker_email})` : ''}
+                      {selected.primary.booker_name ?? 'Unknown'}
+                      {selected.primary.booker_email ? ` (${selected.primary.booker_email})` : ''}
                     </dd>
                   </div>
                   <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
                     <dt className="font-semibold text-ink">Total due</dt>
                     <dd className="m-0 font-display text-lg font-bold text-brand tabular-nums sm:text-right">
-                      {data.currency} {selected.total_price}
+                      {data.currency} {selected.totalPrice}
                     </dd>
                   </div>
                   <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
                     <dt className="text-ink-muted">Reference</dt>
                     <dd className="m-0 font-medium text-ink sm:text-right">
-                      {selected.payment_reference ?? 'None provided'}
+                      {selected.primary.payment_reference ?? 'None provided'}
                     </dd>
                   </div>
                   <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:justify-between sm:gap-4">
                     <dt className="text-ink-muted">Deadline</dt>
                     <dd className="m-0 text-ink-secondary tabular-nums sm:text-right">
-                      {selected.expires_at ? new Date(selected.expires_at).toLocaleString() : '—'}
+                      {selected.primary.expires_at
+                        ? new Date(selected.primary.expires_at).toLocaleString()
+                        : '—'}
                     </dd>
                   </div>
                 </dl>
@@ -377,7 +408,11 @@ export function OwnerPaymentsPage() {
                   disabled={submitting}
                   onClick={() => void handleApprove()}
                 >
-                  {submitting ? 'Processing...' : 'Approve payment'}
+                  {submitting
+                    ? 'Processing...'
+                    : selected.items.length > 1
+                      ? `Approve all ${selected.items.length} blocks`
+                      : 'Approve payment'}
                 </button>
 
                 <form
@@ -400,7 +435,11 @@ export function OwnerPaymentsPage() {
                     />
                   </div>
                   <button type="submit" className={`${BTN_DANGER} w-full`} disabled={submitting}>
-                    {submitting ? 'Processing...' : 'Reject payment'}
+                    {submitting
+                      ? 'Processing...'
+                      : selected.items.length > 1
+                        ? `Reject all ${selected.items.length} blocks`
+                        : 'Reject payment'}
                   </button>
                 </form>
               </div>
@@ -413,7 +452,7 @@ export function OwnerPaymentsPage() {
                 {proofUrl && (
                   <img
                     src={proofUrl}
-                    alt={`Payment proof for ${selected.court_name}`}
+                    alt={`Payment proof for ${selected.primary.court_name}`}
                     className="max-h-[480px] w-full rounded-lg object-contain"
                   />
                 )}
