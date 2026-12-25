@@ -91,11 +91,18 @@ describe('split-hour booking validation & normalization (unit)', () => {
     expect(res.totalHours).toBe(4);
     expect(res.blocks).toHaveLength(2);
     expect(formatBlockRangeInVenueTz(res.blocks[0].startAt, res.blocks[0].endAt, 'Asia/Manila')).toBe(
-      '06:00–08:00',
+      '6:00 AM–8:00 AM',
     );
     expect(formatBlockRangeInVenueTz(res.blocks[1].startAt, res.blocks[1].endAt, 'Asia/Manila')).toBe(
-      '10:00–12:00',
+      '10:00 AM–12:00 PM',
     );
+    expect(
+      formatBlockRangeInVenueTz(
+        venueDateHourToUtc('2026-12-27', 14, 'Asia/Manila'),
+        venueDateHourToUtc('2026-12-27', 16, 'Asia/Manila'),
+        'Asia/Manila',
+      ),
+    ).toBe('2:00 PM–4:00 PM');
   });
 
   it('accepts blocks spanning UTC midnight on the same venue-local date', () => {

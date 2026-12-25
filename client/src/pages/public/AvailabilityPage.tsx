@@ -5,7 +5,7 @@ import { CheckIcon, RefreshIcon } from '../../components/Icons';
 import { Modal } from '../../components/Modal';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
-import { mergeSlotIndices, subscribeAvailabilityChanges } from '../../lib/booking-api';
+import { formatHour12, mergeSlotIndices, subscribeAvailabilityChanges } from '../../lib/booking-api';
 import {
   BTN_PRIMARY,
   BTN_SECONDARY,
@@ -394,7 +394,7 @@ export function AvailabilityPage() {
                 <tr className="bg-surface-subtle">
                   <th
                     scope="col"
-                    className="sticky left-0 z-10 w-[84px] border-b border-r border-border bg-surface-subtle px-3 py-3.5 text-left text-xs font-semibold text-ink-secondary"
+                    className="sticky left-0 z-10 w-[96px] whitespace-nowrap border-b border-r border-border bg-surface-subtle px-3 py-3.5 text-left text-xs font-semibold text-ink-secondary"
                   >
                     Time
                   </th>
@@ -420,9 +420,9 @@ export function AvailabilityPage() {
                   <tr key={slot.startAt} className="hover:bg-surface-subtle/50">
                     <th
                       scope="row"
-                      className="sticky left-0 z-10 border-r border-border bg-white px-3 py-2 text-left text-sm font-semibold text-ink tabular-nums"
+                      className="sticky left-0 z-10 whitespace-nowrap border-r border-border bg-white px-3 py-2 text-left text-sm font-semibold text-ink tabular-nums"
                     >
-                      {slot.label}
+                      {formatHour12(slot.hour)}
                     </th>
                     {data.courts.map((court) => {
                       const cell = court.slots[slotIdx];

@@ -5,6 +5,7 @@ import { Modal } from '../../components/Modal';
 import { ActiveBadge } from '../../components/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
+import { formatVenueDateTime } from '../../lib/booking-api';
 import {
   BTN_DANGER,
   BTN_PRIMARY,
@@ -251,8 +252,8 @@ export function OwnerCourtsPage() {
           <ul className="mt-2 list-disc space-y-1 pl-5">
             {warningBookings.bookings.map((b) => (
               <li key={b.id}>
-                {b.kind} ({b.status}): {new Date(b.start_at).toLocaleString()} –{' '}
-                {new Date(b.end_at).toLocaleString()}
+                {b.kind} ({b.status}): {formatVenueDateTime(b.start_at)} –{' '}
+                {formatVenueDateTime(b.end_at)}
               </li>
             ))}
           </ul>

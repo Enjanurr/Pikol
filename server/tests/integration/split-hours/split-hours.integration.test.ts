@@ -397,7 +397,7 @@ describe('Split-hour bookings (real PostgreSQL, zero mocks)', () => {
       })
       .expect(409);
 
-    expect(conflictRes.body.error).toContain('10:00–12:00');
+    expect(conflictRes.body.error).toContain('10:00 AM–12:00 PM');
     expect(await slotStateAt(venues[0].id, court.id, tomorrowDate, 6)).toBe('open');
     expect(await slotStateAt(venues[0].id, court.id, tomorrowDate, 7)).toBe('open');
 

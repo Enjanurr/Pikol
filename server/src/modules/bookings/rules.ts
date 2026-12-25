@@ -84,6 +84,13 @@ export interface NormalizedBookingBlock {
   hours: number;
 }
 
+function formatHour12(hour: number): string {
+  const normalized = ((hour % 24) + 24) % 24;
+  const period = normalized >= 12 ? 'PM' : 'AM';
+  const hour12 = normalized % 12 === 0 ? 12 : normalized % 12;
+  return `${hour12}:00 ${period}`;
+}
+
 export function formatBlockRangeInVenueTz(
   startAt: Date,
   endAt: Date,
@@ -91,8 +98,8 @@ export function formatBlockRangeInVenueTz(
 ): string {
   const s = getVenueLocalParts(startAt, timeZone);
   const e = getVenueLocalParts(endAt, timeZone);
-  const endHourLabel = e.date > s.date && e.hour === 0 ? '24:00' : `${String(e.hour).padStart(2, '0')}:00`;
-  return `${String(s.hour).padStart(2, '0')}:00–${endHourLabel}`;
+  const endHour = e.date > s.date && e.hour === 0 ? 24 : e.hour;
+  return `${formatHour12(s.hour)}–${formatHour12(endHour)}`;
 }
 
 export function normalizeAndValidateOnlineBlocks(input: {
@@ -156,7 +163,7 @@ export function normalizeAndValidateOnlineBlocks(input: {
     if (startLocal.hour < openHour || endLocal.hour > closeHour) {
       throw new BookingError(
         422,
-        `Bookings must be within venue hours (${String(openHour).padStart(2, '0')}:00–${String(closeHour).padStart(2, '0')}:00).`,
+        `Bookings must be within venue hours (${formatHour12(openHour)}–${formatHour12(closeHour)}).`,
       );
     }
     if (startAt.getTime() < earliestStartMs) {
@@ -281,7 +288,7 @@ export function validateStaffSlotRules(input: {
   if (startLocal.hour < openHour || endLocal.hour > closeHour) {
     throw new BookingError(
       422,
-      `Slots must be within venue hours (${String(openHour).padStart(2, '0')}:00–${String(closeHour).padStart(2, '0')}:00).`,
+      `Slots must be within venue hours (${formatHour12(openHour)}–${formatHour12(closeHour)}).`,
     );
   }
 
@@ -341,7 +348,7 @@ export function validateOnlineBookingRules(input: {
   if (startLocal.hour < openHour || endLocal.hour > closeHour) {
     throw new BookingError(
       422,
-      `Bookings must be within venue hours (${String(openHour).padStart(2, '0')}:00–${String(closeHour).padStart(2, '0')}:00).`,
+      `Bookings must be within venue hours (${formatHour12(openHour)}–${formatHour12(closeHour)}).`,
     );
   }
 

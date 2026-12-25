@@ -10,6 +10,7 @@ import {
   createBlock,
   createWalkIn,
   fetchOwnerBookings,
+  formatHour12,
   formatVenueRange,
   getTodayVenueDate,
   markBookingNoShow,
@@ -41,7 +42,7 @@ function parseHour(timeStr: string): number {
 }
 
 function formatHourLabel(hour: number): string {
-  return `${String(hour).padStart(2, '0')}:00`;
+  return formatHour12(hour);
 }
 
 export function OwnerBookingsPage() {

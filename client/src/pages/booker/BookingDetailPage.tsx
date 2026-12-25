@@ -9,6 +9,7 @@ import {
   cancelBooking,
   fetchBookingById,
   formatMergedRanges,
+  formatVenueDateTime,
   formatVenueRange,
   getVenueDateForIso,
   uploadBookingProof,
@@ -289,7 +290,7 @@ export function BookingDetailPage() {
           <Alert variant="info">
             <strong>Awaiting review.</strong> Payment proof was uploaded and cannot be replaced.
             {booking.expires_at && (
-              <> Review deadline: {new Date(booking.expires_at).toLocaleString()}.</>
+              <> Review deadline: {formatVenueDateTime(booking.expires_at, timezone)}.</>
             )}
           </Alert>
         )}

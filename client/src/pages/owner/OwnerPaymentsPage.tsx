@@ -8,6 +8,7 @@ import {
   fetchOwnerBookings,
   fetchOwnerProofBlob,
   formatMergedRanges,
+  formatVenueDateTime,
   groupBookingsByGroupId,
   rejectOwnerBooking,
   type GroupedBookings,
@@ -239,7 +240,9 @@ export function OwnerPaymentsPage() {
                     <div>Reference: {booking.payment_reference ?? 'None'}</div>
                     <div className="text-xs text-ink-muted">
                       Deadline:{' '}
-                      {booking.expires_at ? new Date(booking.expires_at).toLocaleString() : '—'}
+                      {booking.expires_at
+                        ? formatVenueDateTime(booking.expires_at, data!.timezone)
+                        : '—'}
                     </div>
                   </div>
 
@@ -318,7 +321,9 @@ export function OwnerPaymentsPage() {
                         {booking.payment_reference ?? '—'}
                       </td>
                       <td className="px-4 py-3.5 text-xs text-ink-muted tabular-nums whitespace-nowrap">
-                        {booking.expires_at ? new Date(booking.expires_at).toLocaleString() : '—'}
+                        {booking.expires_at
+                          ? formatVenueDateTime(booking.expires_at, data!.timezone)
+                          : '—'}
                       </td>
                       <td className="px-4 py-3.5 text-right">
                         <button
@@ -396,7 +401,7 @@ export function OwnerPaymentsPage() {
                     <dt className="text-ink-muted">Deadline</dt>
                     <dd className="m-0 text-ink-secondary tabular-nums sm:text-right">
                       {selected.primary.expires_at
-                        ? new Date(selected.primary.expires_at).toLocaleString()
+                        ? formatVenueDateTime(selected.primary.expires_at, data.timezone)
                         : '—'}
                     </dd>
                   </div>

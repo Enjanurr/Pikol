@@ -399,6 +399,28 @@ export interface MergedSlotRange {
   label: string;
 }
 
+export function formatHour12(hour: number): string {
+  const normalized = ((hour % 24) + 24) % 24;
+  const period = normalized >= 12 ? 'PM' : 'AM';
+  const hour12 = normalized % 12 === 0 ? 12 : normalized % 12;
+  return `${hour12}:00 ${period}`;
+}
+
+export function formatVenueDateTime(iso: string, timeZone?: string): string {
+  const options: Intl.DateTimeFormatOptions = {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  };
+  if (timeZone) {
+    options.timeZone = timeZone;
+  }
+  return new Intl.DateTimeFormat('en-US', options).format(new Date(iso));
+}
+
 export function mergeSlotIndices(
   indices: ReadonlyArray<number>,
   slots: ReadonlyArray<{ hour: number; startAt: string; endAt: string }>,
@@ -414,7 +436,7 @@ export function mergeSlotIndices(
       prev.endHour = slot.hour + 1;
       prev.endAt = slot.endAt;
       prev.hours += 1;
-      prev.label = `${String(prev.startHour).padStart(2, '0')}:00–${String(prev.endHour).padStart(2, '0')}:00`;
+      prev.label = `${formatHour12(prev.startHour)}–${formatHour12(prev.endHour)}`;
     } else {
       ranges.push({
         startHour: slot.hour,
@@ -422,7 +444,7 @@ export function mergeSlotIndices(
         startAt: slot.startAt,
         endAt: slot.endAt,
         hours: 1,
-        label: `${String(slot.hour).padStart(2, '0')}:00–${String(slot.hour + 1).padStart(2, '0')}:00`,
+        label: `${formatHour12(slot.hour)}–${formatHour12(slot.hour + 1)}`,
       });
     }
   }
@@ -436,9 +458,9 @@ export function formatBlockTimesOnly(
   const sorted = [...blocks].sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at));
   const timeFmt = new Intl.DateTimeFormat('en-US', {
     timeZone,
-    hour: '2-digit',
+    hour: 'numeric',
     minute: '2-digit',
-    hourCycle: 'h23',
+    hour12: true,
   });
   return sorted
     .map((b) => {
@@ -535,9 +557,9 @@ export function formatVenueRange(
   });
   const timeFmt = new Intl.DateTimeFormat('en-US', {
     timeZone,
-    hour: '2-digit',
+    hour: 'numeric',
     minute: '2-digit',
-    hourCycle: 'h23',
+    hour12: true,
   });
   return `${dateFmt.format(start)} · ${timeFmt.format(start)}–${timeFmt.format(end)} (${timeZone})`;
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Alert } from '../../components/Alert';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api-client';
+import { formatHour12 } from '../../lib/booking-api';
 import { BTN_PRIMARY, CARD_CLASS, CONTROL_CLASS, LABEL_CLASS } from '../../lib/ui';
 import {
   fetchManagedVenues,
@@ -10,6 +11,12 @@ import {
   type ManagedVenue,
   type VenueSettings,
 } from '../../lib/venue-api';
+
+const WHOLE_HOURS = Array.from({ length: 24 }, (_, h) => h);
+
+function hourToApiValue(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`;
+}
 
 function toHourInput(timeStr: string): string {
   return timeStr.slice(0, 5);
@@ -186,32 +193,40 @@ export function OwnerSettingsPage() {
                 <label htmlFor="s-open-time" className={LABEL_CLASS}>
                   Open time (whole hour)
                 </label>
-                <input
+                <select
                   id="s-open-time"
-                  type="text"
                   className={CONTROL_CLASS}
                   value={toHourInput(settings.open_time)}
                   onChange={(e) => setSettings({ ...settings, open_time: e.target.value })}
                   disabled={saving}
-                  placeholder="06:00"
                   required
-                />
+                >
+                  {WHOLE_HOURS.map((h) => (
+                    <option key={h} value={hourToApiValue(h)}>
+                      {formatHour12(h)}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="s-close-time" className={LABEL_CLASS}>
                   Close time (whole hour)
                 </label>
-                <input
+                <select
                   id="s-close-time"
-                  type="text"
                   className={CONTROL_CLASS}
                   value={toHourInput(settings.close_time)}
                   onChange={(e) => setSettings({ ...settings, close_time: e.target.value })}
                   disabled={saving}
-                  placeholder="22:00"
                   required
-                />
+                >
+                  {WHOLE_HOURS.map((h) => (
+                    <option key={h} value={hourToApiValue(h)}>
+                      {formatHour12(h)}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           </div>
